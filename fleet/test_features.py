@@ -498,3 +498,60 @@ class MigrationUpgradeTests(TransactionTestCase):
             self.assertEqual(list(migrated.interfaces.values_list("pk", flat=True)), [interface.pk])
         finally:
             MigrationExecutor(connection).migrate(latest)
+
+
+class DnsBaseMigrationTests(TransactionTestCase):
+    def test_site_dns_settings_become_bases_and_lists_are_rewritten(self):
+        executor = MigrationExecutor(connection)
+        old = [("fleet", "0024_dns_preferences")]
+        latest = executor.loader.graph.leaf_nodes()
+        try:
+            executor.migrate(old)
+            apps = executor.loader.project_state(old).apps
+            Firewall = apps.get_model("fleet", "Firewall")
+            home = Firewall.objects.create(
+                name="Home", base_url="https://home.test", site_dns_servers="10.x.10.5", site_domain="home.example"
+            )
+            Firewall.objects.create(name="VH", base_url="https://vh.test")
+            preference = apps.get_model("fleet", "DnsPreference").objects.create(
+                name="AD", dns_servers="site, site:VH, other-sites, router", search_domains="site, other-sites"
+            )
+            executor = MigrationExecutor(connection)
+            executor.migrate(latest)
+            apps = executor.loader.project_state(latest).apps
+            DnsBase = apps.get_model("fleet", "DnsBase")
+            self.assertEqual(DnsBase.objects.get(name="dns").kind, "servers")
+            values = apps.get_model("fleet", "DnsBaseValue").objects
+            self.assertEqual(values.get(base__name="dns", firewall_id=home.pk).value, "10.x.10.5")
+            self.assertEqual(values.get(base__name="domain", firewall_id=home.pk).value, "home.example")
+            self.assertEqual(values.count(), 2)  # VH had no site DNS settings
+            migrated = apps.get_model("fleet", "DnsPreference").objects.get(pk=preference.pk)
+            self.assertEqual(migrated.dns_servers, "this.dns, VH.dns, others.dns, router")
+            self.assertEqual(migrated.search_domains, "this.domain, others.domain")
+        finally:
+            MigrationExecutor(connection).migrate(latest)
+
+
+class DnsServersBoxMigrationTests(TransactionTestCase):
+    def test_a_scopes_preference_list_moves_into_its_dns_servers(self):
+        executor = MigrationExecutor(connection)
+        old = [("fleet", "0025_dns_bases")]
+        latest = executor.loader.graph.leaf_nodes()
+        try:
+            executor.migrate(old)
+            apps = executor.loader.project_state(old).apps
+            interface = apps.get_model("fleet", "LogicalInterface").objects.create(name="VL10", sort_key="vl10")
+            preference = apps.get_model("fleet", "DnsPreference").objects.create(name="AD first", dns_servers="router")
+            Scope = apps.get_model("fleet", "DhcpScope")
+            with_list = Scope.objects.create(
+                name="With", logical_interface=interface, dns_preference=preference, dns_servers="0.0.0.0"
+            )
+            without = Scope.objects.create(name="Without", logical_interface=interface, dns_servers="10.0.0.53")
+            executor = MigrationExecutor(connection)
+            executor.migrate(latest)
+            apps = executor.loader.project_state(latest).apps
+            Scope = apps.get_model("fleet", "DhcpScope")
+            self.assertEqual(Scope.objects.get(pk=with_list.pk).dns_servers, "list:AD first")
+            self.assertEqual(Scope.objects.get(pk=without.pk).dns_servers, "10.0.0.53")
+        finally:
+            MigrationExecutor(connection).migrate(latest)

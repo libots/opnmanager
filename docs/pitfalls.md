@@ -47,8 +47,13 @@ Short, verified list. Each item names where it bites.
 - **OIDC settings are read at import time** in `config/settings.py`; changing them needs a restart, and
   `/oidc/` URLs exist only if enabled at startup. Tests exercise `SubjectOIDCBackend` directly under
   `override_settings`. A broken `.oidc-settings.json` stops startup.
-- **`X_FRAME_OPTIONS = "DENY"` globally**; only `RuleAdmin.framed()` (with `?_modal=1`) allows
-  `SAMEORIGIN`. A new framed page needs the same treatment.
+- **`X_FRAME_OPTIONS = "DENY"` globally**; only `RuleAdmin.framed()` and `OpnDialogAdmin.framed()`
+  (with `?_modal=1`) allow `SAMEORIGIN`. A new framed page needs the same treatment.
+- **The dialog frame also loads `about:blank` (on close) and the save page.** Code reacting to the
+  frame's `load` must ignore those (no form, dialog closed), or state such as a fitted height leaks
+  into the next dialog (`static/opn-dialog.js`).
+- **Dialog refreshes swap elements by `id`.** A region marked `data-refresh` without an `id`, or
+  whose `id` differs between renders, is silently not refreshed (`static/opn-dialog.js`).
 - **Most editing is in Django admin**, not `views.py`. Look in `admin.py` + `forms.py` first for
   editor behavior.
 - **`DATA_DIR` defaults to the repo root**; dev runs drop `db.sqlite3`, `.local-secret` and lock
@@ -56,6 +61,9 @@ Short, verified list. Each item names where it bites.
   (as `locks.lock_path` does), never at import time, or tests will write to the real directory.
 - Custom permission checks are per view decorator; when adding a view, copy the decorator stack of a
   similar view (`login_required` + `permission_required(..., raise_exception=True)` + `require_POST`).
+
+- **Firewalls have a user-chosen order** (`Firewall.position`, the model's default ordering). Don't
+  `order_by("name")` when listing firewalls; use `Firewall.objects.all()`.
 
 ## Frontend
 - Icons used by `rules.js` must be listed in `views.RULE_ICONS`; `{% icon %}` raises on unknown names.

@@ -8,21 +8,30 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils.text import capfirst
 from django.views.decorators.http import require_POST
 
-from .forms import DNSProfileForm, VirtualIPForm
+from .forms import DhcpScopeForm, DNSProfileForm, VirtualIPForm
 from .models import (
+    AddressRange,
     Alias,
     AuditEvent,
     Category,
+    DhcpOption,
+    DhcpScope,
+    DnsBase,
+    DnsBaseValue,
+    DnsPreference,
     DNSProfile,
     Firewall,
     FirewallGroup,
+    InterfaceAddressing,
     InterfaceGroup,
     InterfaceMapping,
     LogicalInterface,
     Rule,
     Snapshot,
+    StaticReservation,
     VirtualIP,
 )
 
@@ -91,11 +100,159 @@ class FirewallGroupMembershipInline(PlainRelationsMixin, admin.TabularInline):
     verbose_name_plural = "Firewall group memberships"
 
 
+class OpnDialogAdmin(PlainRelationsMixin, admin.ModelAdmin):
+    """An editor laid out like an OPNsense dialog (sections, info icons, Cancel/Save).
+
+    Pages open it in a dialog frame with ?_modal=1 (static/opn-dialog.js); saving then answers
+    with admin/opn_modal_done.html, which asks the page to close the dialog and refresh in place.
+    Outside a dialog, saving returns to a safe ?next= or to `return_view`. ?_section=<key> limits
+    the form to one fieldset named in `sections` (and drops inlines), for focused dialogs.
+    """
+
+    change_form_template = "admin/opn_change_form.html"
+    delete_confirmation_template = "admin/opn_delete_confirmation.html"
+    MODAL_VAR = "_modal"
+    return_view = None
+    sections = {}
+    # Address fields: field name -> (kind, other fields the hint depends on). The form shows the
+    # usable range / per-site result under the field (static/subnet-tools.js, ipam_views.subnet_info)
+    # and, for prefix, interface and template fields, a subnet calculator button.
+    address_fields = {}
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if field is not None and db_field.name in self.address_fields:
+            kind, context = self.address_fields[db_field.name]
+            field.widget.attrs.update(
+                {
+                    "data-subnet-hint": kind,
+                    "data-hint-url": reverse("ipam_subnet_info"),
+                    "data-hint-context": " ".join(context),
+                    "autocomplete": "off",
+                    "spellcheck": "false",
+                }
+            )
+            if kind in ("prefix", "interface", "template"):
+                field.widget.attrs["data-calculator"] = "use" if kind != "template" else "view"
+        return field
+
+    @classmethod
+    def is_modal(cls, request):
+        return cls.MODAL_VAR in request.GET or cls.MODAL_VAR in request.POST
+
+    @staticmethod
+    def is_popup(request):
+        return admin.options.IS_POPUP_VAR in request.POST or admin.options.IS_POPUP_VAR in request.GET
+
+    def section(self, request):
+        key = request.GET.get("_section") or request.POST.get("_section")
+        return key if key in self.sections else None
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        key = self.section(request)
+        if key:
+            return [fieldset for fieldset in fieldsets if fieldset[0] == self.sections[key]]
+        return fieldsets
+
+    def get_inline_instances(self, request, obj=None):
+        return [] if self.section(request) else super().get_inline_instances(request, obj)
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change, **kwargs)
+        # Overlap warnings in the hints leave the object being edited out of the comparison.
+        if obj is not None and obj.pk:
+            for name in self.address_fields:
+                if name in form.base_fields:
+                    form.base_fields[name].widget.attrs["data-hint-self"] = str(obj.pk)
+        return form
+
+    def framed(self, request, response):
+        # Only same-origin pages may frame an editor opened as a dialog; everything else stays DENY.
+        if self.is_modal(request):
+            response["X-Frame-Options"] = "SAMEORIGIN"
+        return response
+
+    def modal_done(self, request, message):
+        return TemplateResponse(request, "admin/opn_modal_done.html", {"result": {"message": message}})
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        key = self.section(request)
+        extra_context = {
+            **(extra_context or {}),
+            "modal": self.is_modal(request),
+            "section": key,
+            "section_title": self.sections.get(key, ""),
+            "return_url": self.return_url(request),
+        }
+        return self.framed(request, super().changeform_view(request, object_id, form_url, extra_context))
+
+    def delete_view(self, request, object_id, extra_context=None):
+        extra_context = {**(extra_context or {}), "modal": self.is_modal(request)}
+        return self.framed(request, super().delete_view(request, object_id, extra_context))
+
+    def return_url(self, request):
+        target = request.GET.get("next") or request.POST.get("next") or ""
+        if target and url_has_allowed_host_and_scheme(target, {request.get_host()}, request.is_secure()):
+            return target
+        return reverse(self.return_view) if self.return_view else ""
+
+    def _finish(self, request, response, message):
+        if "_continue" in request.POST or "_addanother" in request.POST or self.is_popup(request):
+            return response
+        if self.is_modal(request):
+            return self.modal_done(request, message)
+        target = self.return_url(request)
+        if target:
+            return HttpResponseRedirect(target)
+        return response
+
+    def response_add(self, request, obj, post_url_continue=None):
+        response = super().response_add(request, obj, post_url_continue)
+        return self._finish(request, response, f"{capfirst(self.opts.verbose_name)} “{obj}” added.")
+
+    def response_change(self, request, obj):
+        response = super().response_change(request, obj)
+        return self._finish(request, response, f"{capfirst(self.opts.verbose_name)} “{obj}” saved.")
+
+    def response_delete(self, request, obj_display, obj_id):
+        response = super().response_delete(request, obj_display, obj_id)
+        return self._finish(request, response, f"{capfirst(self.opts.verbose_name)} “{obj_display}” deleted.")
+
+
 @admin.register(Firewall)
-class FirewallAdmin(admin.ModelAdmin):
+class FirewallAdmin(OpnDialogAdmin):
     list_display = ["name", "base_url", "enabled"]
+    labels = {
+        "base_url": "Management URL",
+        "ca_bundle": "CA bundle",
+        "credential_prefix": "Credential variable prefix",
+        "auto_map_interfaces": "Auto map interfaces",
+        "ipv4_site_prefix": "IPv4 site prefix",
+        "ipv6_site_prefix": "IPv6 site prefix",
+        "dhcp_backend": "DHCP server",
+    }
     inlines = [MappingInline, FirewallGroupMembershipInline]
     readonly_fields = ["credential_settings", "mapping_overview"]
+    fieldsets = [
+        ("General settings", {"fields": ["enabled", "name", "notes"]}),
+        ("Connection", {"fields": ["base_url", "ca_bundle", "credential_prefix", "credential_settings"]}),
+        ("Interfaces", {"fields": ["auto_map_interfaces", "mapping_overview"]}),
+        (
+            "Addressing and DHCP",
+            {"fields": ["ipv4_site_prefix", "ipv6_site_prefix", "dhcp_backend"]},
+        ),
+    ]
+    sections = {"addressing": "Addressing and DHCP"}
+    address_fields = {"ipv4_site_prefix": ("prefix", ()), "ipv6_site_prefix": ("prefix", ())}
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        # Plain inputs, as OPNsense shows them (no "Currently/Change" URL widget, no oversized notes box).
+        if db_field.name == "base_url":
+            kwargs["widget"] = forms.URLInput(attrs={"placeholder": "https://fw.example.net"})
+        elif db_field.name == "notes":
+            kwargs["widget"] = forms.Textarea(attrs={"rows": 3})
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
     def get_deleted_objects(self, objs, request):
         deleted, counts, permissions, protected = super().get_deleted_objects(objs, request)
@@ -466,6 +623,101 @@ class DNSProfileAdmin(DesiredProfileAdmin):
 
 
 @admin.register(VirtualIP)
-class VirtualIPAdmin(admin.ModelAdmin):
+class VirtualIPAdmin(OpnDialogAdmin):
+    address_fields = {"network": ("interface", ())}
     form = VirtualIPForm
     list_display = ["name", "interface", "network", "mode", "scope"]
+
+
+@admin.register(InterfaceAddressing)
+class InterfaceAddressingAdmin(OpnDialogAdmin):
+    return_view = "ipam_plan"
+    labels = {"ipv4_address": "Firewall IPv4 address", "ipv6_address": "Firewall IPv6 address"}
+    address_fields = {
+        "ipv4_address": ("template", ("logical_interface",)),
+        "ipv6_address": ("template", ("logical_interface",)),
+    }
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        form = super().get_form(request, obj, change, **kwargs)
+        # One plan per interface: offer only interfaces that don't have one yet.
+        field = form.base_fields.get("logical_interface")
+        if field is not None:
+            taken = InterfaceAddressing.objects.exclude(pk=obj.pk if obj else None).values("logical_interface")
+            field.queryset = LogicalInterface.objects.exclude(pk__in=taken)
+        return form
+
+    list_display = ["logical_interface", "ipv4_address", "ipv6_address", "notes"]
+    fields = ["logical_interface", "ipv4_address", "ipv6_address", "notes"]
+
+
+@admin.register(AddressRange)
+class AddressRangeAdmin(OpnDialogAdmin):
+    return_view = "ipam_ranges"
+    address_fields = {"addresses": ("range", ("logical_interface",))}
+    list_display = ["logical_interface", "name", "addresses", "description"]
+    list_filter = ["logical_interface"]
+    fields = ["logical_interface", "name", "addresses", "description"]
+
+
+class DhcpOptionInline(admin.TabularInline):
+    model = DhcpOption
+    extra = 0
+    fields = ["code", "kind", "value", "description"]
+
+
+@admin.register(DhcpScope)
+class DhcpScopeAdmin(OpnDialogAdmin):
+    return_view = "ipam_dhcp"
+    address_fields = {"dynamic_range": ("pool", ("logical_interface",))}
+    form = DhcpScopeForm
+    inlines = [DhcpOptionInline]
+    list_display = ["name", "logical_interface", "dynamic_range", "enabled", "scope"]
+    fieldsets = [
+        (None, {"fields": ["name", "enabled", "logical_interface", "description"]}),
+        ("Addresses", {"fields": ["dynamic_range", "lease_time"]}),
+        ("Options", {"fields": ["gateway", "dns_servers", "ntp_servers", "domain_name"]}),
+        ("Deployment", {"fields": ["targets"]}),
+    ]
+
+
+@admin.register(StaticReservation)
+class StaticReservationAdmin(OpnDialogAdmin):
+    return_view = "ipam_reservations"
+    address_fields = {"ip_address": ("address", ("logical_interface", "firewall"))}
+    list_display = ["firewall", "logical_interface", "ip_address", "mac_address", "hostname", "description"]
+    list_filter = ["firewall", "logical_interface"]
+    search_fields = ["hostname", "mac_address", "ip_address", "description"]
+    fields = ["firewall", "logical_interface", "ip_address", "mac_address", "hostname", "description"]
+
+
+@admin.register(DnsPreference)
+class DnsPreferenceAdmin(OpnDialogAdmin):
+    from .forms import DnsPreferenceForm
+
+    form = DnsPreferenceForm
+    return_view = "ipam_dns"
+    list_display = ["name", "dns_servers", "search_domains", "is_default"]
+    fieldsets = [
+        (None, {"fields": ["name", "is_default", "description"]}),
+        ("Order", {"fields": ["dns_servers", "search_domains"]}),
+    ]
+
+
+class DnsBaseValueInline(PlainRelationsMixin, admin.TabularInline):
+    model = DnsBaseValue
+    extra = 0
+    fields = ["firewall", "value"]
+    verbose_name = "Site value"
+    verbose_name_plural = "Site values (replace the default at that site)"
+
+
+@admin.register(DnsBase)
+class DnsBaseAdmin(OpnDialogAdmin):
+    from .forms import DnsBaseForm
+
+    form = DnsBaseForm
+    return_view = "ipam_dns"
+    inlines = [DnsBaseValueInline]
+    list_display = ["name", "kind", "default"]
+    fieldsets = [(None, {"fields": ["name", "kind", "default", "description"]})]

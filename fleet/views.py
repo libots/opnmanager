@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
@@ -20,20 +21,35 @@ from .models import Alias, AuditEvent, Category, DeviceJob, Firewall, InterfaceG
 from .opnsense import DeviceError, OPNsenseClient
 from .reconcile import Policy, plan_for
 from .rule_filters import SEARCH_FIELDS, filter_rows
+from .system_management import refresh_inventory
 
 
 @login_required
 @permission_required("fleet.view_firewall", raise_exception=True)
 def dashboard(request):
+    from .system_management import update_state
+
     devices = []
     policy = Policy()
-    for fw in Firewall.objects.all():
+    latest_jobs = {}
+    for job in DeviceJob.objects.filter(kind=DeviceJob.RULES_DEPLOY).order_by("-created_at", "-pk")[:200]:
+        latest_jobs.setdefault(job.firewall_id, job)
+    firewalls = Firewall.objects.select_related("inventory").prefetch_related("groups", "interface_mappings")
+    for fw in firewalls:
         plan = plan_for(fw, policy=policy)
+        inventory = getattr(getattr(fw, "inventory", None), "data", None) or {}
+        firmware = inventory.get("firmware", {})
         devices.append(
             {
                 "firewall": fw,
                 "plan": plan,
                 "drift": sum(i["status"] in ("missing", "changed", "conflict", "out_of_scope") for i in plan["items"]),
+                "firmware": firmware,
+                "update_state": update_state(firmware) if fw.enabled else "disabled",
+                "firmware_read": parse_datetime(firmware.get("refreshed_at", "")),
+                "observed": parse_datetime(plan["observed_at"] or ""),
+                "deploy_job": latest_jobs.get(fw.pk),
+                "mapped": len(fw.interface_mappings.all()),
             }
         )
     return render(
@@ -44,8 +60,30 @@ def dashboard(request):
             "rule_count": Rule.objects.count(),
             "alias_count": Alias.objects.count(),
             "interface_count": LogicalInterface.objects.count(),
+            "updates_count": sum(d["update_state"] in ("updates", "reboot", "major") for d in devices),
+            "drift_count": sum(bool(d["drift"] or d["plan"]["errors"]) for d in devices if d["firewall"].enabled),
+            "enabled_ids": [d["firewall"].pk for d in devices if d["firewall"].enabled],
         },
     )
+
+
+@login_required
+@permission_required(("fleet.view_firewall", "fleet.change_firewall"), raise_exception=True)
+@require_POST
+def reorder_firewalls(request):
+    """Save the firewall order set by dragging rows on the overview: `order` lists every firewall id."""
+    ids = [value for value in request.POST.getlist("order") if value.isdigit()]
+    existing = set(Firewall.objects.values_list("pk", flat=True))
+    if len(ids) != len(set(ids)) or {int(v) for v in ids} != existing:
+        return JsonResponse(
+            {"error": "The firewall list changed in the meantime. Reload the page; the order was not saved."},
+            status=409,
+        )
+    with transaction.atomic():
+        for position, pk in enumerate(ids, start=1):
+            Firewall.objects.filter(pk=pk).update(position=position)
+    AuditEvent.objects.create(actor=request.user.username, action="firewalls.reordered", detail=",".join(ids))
+    return JsonResponse({"message": "Firewall order saved. Every page lists firewalls in this order."})
 
 
 @login_required
@@ -108,13 +146,28 @@ def pull_snapshot(request, pk):
     if not fw.enabled:
         return finish("Enable this firewall before pulling a snapshot.")
     try:
-        data = OPNsenseClient(fw).snapshot()
+        client = OPNsenseClient(fw)
+        data = client.snapshot()
         snapshot = Snapshot.objects.create(firewall=fw, data=data, source="api")
         count = apply_default_mappings(fw, data) if fw.auto_map_interfaces else 0
         AuditEvent.objects.create(actor=request.user.username, action="snapshot.pull", detail=fw.name)
+        # Keep interface status, addresses and the protocol catalog in step with the snapshot, so a
+        # newly added interface isn't listed without details. A failure here doesn't undo the pull.
+        inventory_error = None
+        try:
+            refresh_inventory(fw, client)
+        except DeviceError as exc:
+            inventory_error = f"The configuration was read, but the interface inventory wasn't refreshed: {exc}"
         if not wants_json:
             messages.info(request, f"Added {count} default interface mappings from unique display names.")
-            messages.success(request, "Configuration read from device. No device changes made.")
+            messages.success(
+                request,
+                "Configuration read from device"
+                + ("" if inventory_error else " and interface inventory refreshed")
+                + ". No device changes made.",
+            )
+            if inventory_error:
+                messages.warning(request, inventory_error)
         if wants_json:
             plan = plan_for(fw)
             drift = sum(item["status"] in ("missing", "changed", "conflict", "out_of_scope") for item in plan["items"])
@@ -127,6 +180,7 @@ def pull_snapshot(request, pk):
                 else "Managed fields match",
                 attention=bool(plan["errors"] or drift),
                 errors=plan["errors"],
+                inventory_error=inventory_error,
             )
         return finish()
     except DeviceError as exc:
@@ -481,6 +535,101 @@ def adopt_rules(request, pk):
     return redirect("/rules/?firewall=" + str(fw.pk))
 
 
+# OPNsense's own labels for the fields a review lists (dialogFilterRule.xml, alias and group dialogs).
+FIELD_LABELS = {
+    "description": "Description",
+    "descr": "Description",
+    "interface": "Interface",
+    "interfacenot": "Invert interface",
+    "sequence": "Sequence",
+    "action": "Action",
+    "direction": "Direction",
+    "ipprotocol": "TCP/IP Version",
+    "protocol": "Protocol",
+    "source_net": "Source",
+    "source_not": "Invert source",
+    "source_port": "Source port",
+    "destination_net": "Destination",
+    "destination_not": "Invert destination",
+    "destination_port": "Destination port",
+    "received-on": "Received on",
+    "received-on-not": "Invert received on",
+    "icmptype": "ICMP type",
+    "icmp6type": "ICMPv6 type",
+    "categories": "Categories",
+    "log": "Log",
+    "quick": "Quick",
+    "statetype": "State type",
+    "gateway": "Gateway",
+    "enabled": "Enabled",
+    "name": "Name",
+    "ifname": "Name",
+    "type": "Type",
+    "content": "Content",
+    "members": "Members",
+    "nogroup": "Hide from GUI",
+    "color": "Color",
+}
+
+
+def _labelled(changes):
+    return [{**change, "label": FIELD_LABELS.get(change["field"], change["field"])} for change in changes]
+
+
+def deploy_review(firewall, include_definitions, prefix=""):
+    """Plan one firewall's deployment and sort it for review: what changes first, the rest folded away."""
+    combined = combined_plan(firewall, include_definitions)
+    rules, definitions = combined["rules"], combined["definitions"]
+    definition_ops = [
+        {
+            **op,
+            "name": op["payload"].get("name") or op["payload"].get("ifname", ""),
+            "changes": _labelled(op["changes"]),
+        }
+        for op in (definitions or {}).get("operations", [])
+    ]
+    changing = [
+        {**row, "changes": _labelled(row["changes"])} for row in rules["rows"] if row["operation"] and not row["errors"]
+    ]
+    blocked = [row for row in rules["rows"] if row["errors"]]
+    unchanged = [row for row in rules["rows"] if not row["operation"] and not row["errors"]]
+    notes = list((definitions or {}).get("warnings", []))
+    sync_ready = definitions_to_apply(combined)
+    removals = (definitions or {}).get("removals", [])
+    return {
+        "firewall": firewall,
+        "prefix": prefix,
+        "combined": combined,
+        "plan": rules,
+        "definitions": definitions,
+        "definition_ops": definition_ops,
+        "sync_ready": sync_ready,
+        "removals": removals,
+        "changing": changing,
+        "blocked": blocked,
+        "unchanged": unchanged,
+        "notes": notes,
+        "folded": len(unchanged) + len(notes),
+        "warned": any(row["warnings"] for row in changing),
+        "has_changes": bool((sync_ready and definition_ops) or changing or rules["retire"] or removals),
+    }
+
+
+def _deploy_params(request, include_definitions, prefix=""):
+    def values(name):
+        return [value for value in request.POST.getlist(prefix + name) if value]
+
+    return {
+        "combined": True,
+        "include_definitions": include_definitions,
+        "approval_sha256": request.POST.get(prefix + "approval_sha256", ""),
+        "selected_rules": values("selected_rules"),
+        "remove_definitions": values("remove_definition") if include_definitions else [],
+        "accept_warnings": request.POST.get(prefix + "accept_warnings") == "yes",
+        "allow_unprotected": request.POST.get(prefix + "allow_unprotected") == "yes",
+    }
+
+
 @login_required
 @permission_required(("fleet.view_firewall", "fleet.deploy_rules"), raise_exception=True)
 def deploy_rules(request, pk):
@@ -491,32 +640,54 @@ def deploy_rules(request, pk):
         try:
             if request.POST.get("acknowledge") != "yes":
                 raise DeviceError("Confirm the apply warning before deploying.")
-            params = {
-                "combined": True,
-                "include_definitions": include_definitions,
-                "approval_sha256": request.POST.get("approval_sha256", ""),
-                "selected_rules": [value for value in request.POST.getlist("selected_rules") if value],
-                "remove_definitions": [value for value in request.POST.getlist("remove_definition") if value]
-                if include_definitions
-                else [],
-                "accept_warnings": request.POST.get("accept_warnings") == "yes",
-                "allow_unprotected": request.POST.get("allow_unprotected") == "yes",
-            }
-            job = enqueue(fw, DeviceJob.RULES_DEPLOY, params, request.user.username)
+            job = enqueue(
+                fw, DeviceJob.RULES_DEPLOY, _deploy_params(request, include_definitions), request.user.username
+            )
         except DeviceError as exc:
             messages.error(request, str(exc))
             return redirect("deploy_rules", pk=pk)
         return redirect("job", pk=job.pk)
-    plan = combined_plan(fw, include_definitions)
+    return render(request, "fleet/deploy.html", {"firewall": fw, "review": deploy_review(fw, include_definitions)})
+
+
+@login_required
+@permission_required(("fleet.view_firewall", "fleet.deploy_rules"), raise_exception=True)
+def deploy_all(request):
+    """Review every enabled firewall on one page; each included firewall gets its own deployment job."""
+    include_definitions = request.user.has_perm("fleet.sync_definitions")
+    firewalls = list(Firewall.objects.filter(enabled=True))
+    if request.method == "POST":
+        if request.POST.get("acknowledge") != "yes":
+            messages.error(request, "Confirm the apply warning before deploying. Nothing was queued.")
+            return redirect("deploy_all")
+        included = [fw for fw in firewalls if request.POST.get(f"fw{fw.pk}-include") == "yes"]
+        if not included:
+            messages.error(request, "Select at least one firewall to deploy to. Nothing was queued.")
+            return redirect("deploy_all")
+        queued = []
+        for fw in included:
+            params = _deploy_params(request, include_definitions, prefix=f"fw{fw.pk}-")
+            try:
+                queued.append(enqueue(fw, DeviceJob.RULES_DEPLOY, params, request.user.username))
+            except DeviceError as exc:
+                messages.error(request, f"{fw.name}: {exc} Nothing was queued for it.")
+        if queued:
+            messages.success(
+                request,
+                f"Queued {len(queued)} deployment{'s' if len(queued) != 1 else ''} "
+                f"({', '.join(job.firewall.name for job in queued)}). Each firewall is deployed, verified and "
+                "reported on its own; follow them below.",
+            )
+        return redirect("deployment_overview")
+    reviews = [deploy_review(fw, include_definitions, prefix=f"fw{fw.pk}-") for fw in firewalls]
     return render(
         request,
-        "fleet/deploy.html",
+        "fleet/deploy_all.html",
         {
-            "firewall": fw,
-            "combined": plan,
-            "plan": plan["rules"],
-            "definitions": plan["definitions"],
-            "sync_ready": definitions_to_apply(plan),
+            "reviews": reviews,
+            "changing": [r for r in reviews if r["has_changes"]],
+            "idle": sum(not r["has_changes"] for r in reviews),
+            "skipped": Firewall.objects.filter(enabled=False),
         },
     )
 
@@ -527,6 +698,10 @@ def job_detail(request, pk):
     job = get_object_or_404(DeviceJob.objects.select_related("firewall"), pk=pk)
     if job.kind in (DeviceJob.VIP_APPLY, DeviceJob.VIP_DELETE):
         back = ("Return to Virtual IPs", reverse("virtual_ips"))
+    elif job.kind == DeviceJob.INTERFACE_ADDRESSES:
+        back = ("Return to the address plan", reverse("ipam_plan"))
+    elif job.kind == DeviceJob.DHCP_SYNC:
+        back = ("Return to reservations", reverse("ipam_reservations") + f"?firewall={job.firewall.pk}")
     elif job.kind == DeviceJob.RULES_DEPLOY or job.params.get("rule_id"):
         back = ("Return to rule deployment", reverse("deploy_rules", args=[job.firewall.pk]))
     else:

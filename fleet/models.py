@@ -1,3 +1,4 @@
+import ipaddress
 import uuid
 from urllib.parse import urlsplit
 
@@ -6,6 +7,23 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxLengthValidator, MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models, transaction
 
+from .ipam import (
+    BASE_NAME,
+    HOSTNAME,
+    OPTION_TYPES,
+    RESERVED_BASES,
+    TemplateError,
+    check_base_value,
+    check_option_value,
+    check_preference,
+    check_range,
+    check_template,
+    expand_lists,
+    interface_plan,
+    normalize_mac,
+    parse_site_prefix,
+    preference_tokens,
+)
 from .sorting import natural_key
 
 identifier = RegexValidator(
@@ -45,8 +63,43 @@ class Firewall(models.Model):
     )
     encrypted_api_key = models.TextField(blank=True, editable=False)
     encrypted_api_secret = models.TextField(blank=True, editable=False)
+    # Display order everywhere firewalls are listed (rows, matrix columns); set by dragging on the overview.
+    position = models.PositiveIntegerField(default=0, editable=False, db_index=True)
+    ipv4_site_prefix = models.CharField(
+        "IPv4 site prefix",
+        max_length=50,
+        blank=True,
+        help_text="This site's part of the address plan, e.g. 10.20.0.0/16. Interface templates such as "
+        "10.x.40.1/21 take their x parts from it.",
+    )
+    ipv6_site_prefix = models.CharField(
+        "IPv6 site prefix",
+        max_length=60,
+        blank=True,
+        help_text="e.g. 2001:db8:0:1400::/56. Templates such as x:x:x:40::1/64 take their x parts from it.",
+    )
+    DNSMASQ, KEA = "dnsmasq", "kea"
+    dhcp_backend = models.CharField(
+        "DHCP server",
+        max_length=10,
+        choices=[(DNSMASQ, "Dnsmasq DNS & DHCP"), (KEA, "Kea DHCP")],
+        default=DNSMASQ,
+        help_text="Which OPNsense DHCP service holds reservations and leases on this firewall. Reservations are "
+        "stored independently of it, so switching only changes where they're read from and written to.",
+    )
 
     def clean(self):
+        errors = {}
+        for field, family in (("ipv4_site_prefix", 4), ("ipv6_site_prefix", 6)):
+            value = getattr(self, field).strip()
+            setattr(self, field, value)
+            if value:
+                try:
+                    setattr(self, field, str(parse_site_prefix(value, family)))
+                except TemplateError as exc:
+                    errors[field] = str(exc)
+        if errors:
+            raise ValidationError(errors)
         url = urlsplit(self.base_url)
         if (
             url.scheme != "https"
@@ -62,13 +115,22 @@ class Firewall(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        if self._state.adding and not self.position:
+            # New firewalls go to the end of the list.
+            last = Firewall.objects.aggregate(models.Max("position"))["position__max"]
+            self.position = (last or 0) + 1
+        super().save(*args, **kwargs)
+
     class Meta:
-        ordering = ["name"]
+        ordering = ["position", "name"]
         permissions = [
             ("refresh_firewall", "Can import and refresh firewall snapshots"),
             ("manage_credentials", "Can manage firewall API credentials"),
             ("sync_definitions", "Can synchronize aliases, categories and interface groups"),
             ("deploy_rules", "Can deploy selected firewall rules"),
+            ("sync_dhcp", "Can synchronize DHCP reservations"),
+            ("push_interface_addresses", "Can push planned interface addresses"),
         ]
 
 
@@ -497,11 +559,15 @@ class DeviceJob(models.Model):
     DEFINITIONS_SYNC = "definitions.sync"
     VIP_APPLY = "vip.apply"
     VIP_DELETE = "vip.delete"
+    DHCP_SYNC = "dhcp.reservations.sync"
+    INTERFACE_ADDRESSES = "interfaces.addresses"
     KINDS = [
         (RULES_DEPLOY, "Rule deployment"),
         (DEFINITIONS_SYNC, "Definition synchronization"),
         (VIP_APPLY, "Virtual IP change"),
         (VIP_DELETE, "Virtual IP deletion"),
+        (DHCP_SYNC, "DHCP reservation synchronization"),
+        (INTERFACE_ADDRESSES, "Interface address change"),
     ]
     QUEUED, RUNNING, SUCCEEDED, FAILED, INTERRUPTED = "queued", "running", "succeeded", "failed", "interrupted"
     STATUSES = [
@@ -532,3 +598,355 @@ class DeviceJob(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} on {self.firewall} ({self.status})"
+
+
+# --- IP address management ---------------------------------------------------------------------
+
+
+def validate_address_template(value):
+    try:
+        check_template(value, prefixed=True)
+    except TemplateError as exc:
+        raise ValidationError(str(exc)) from None
+
+
+def validate_range(value):
+    try:
+        check_range(value)
+    except TemplateError as exc:
+        raise ValidationError(str(exc)) from None
+
+
+class InterfaceAddressing(models.Model):
+    """The fleet-wide address plan of one logical interface, resolved per site."""
+
+    logical_interface = models.OneToOneField(LogicalInterface, on_delete=models.CASCADE, related_name="addressing")
+    ipv4_address = models.CharField(
+        "IPv4 address",
+        max_length=60,
+        blank=True,
+        validators=[validate_address_template],
+        help_text="The firewall's address and prefix length on this interface, with x for the site part: 10.x.40.1/21.",
+    )
+    ipv6_address = models.CharField(
+        "IPv6 address",
+        max_length=80,
+        blank=True,
+        validators=[validate_address_template],
+        help_text="With x for the site part: x:x:x:40::1/64.",
+    )
+    notes = models.CharField(max_length=200, blank=True)
+
+    def clean(self):
+        for field, family in (("ipv4_address", 4), ("ipv6_address", 6)):
+            value = getattr(self, field).strip()
+            setattr(self, field, value)
+            if value and check_template(value, prefixed=True) != family:
+                raise ValidationError({field: f"Enter an IPv{family} template."})
+
+    def __str__(self):
+        return f"{self.logical_interface} addressing"
+
+    class Meta:
+        ordering = ["logical_interface__sort_key", "logical_interface__name"]
+        verbose_name = "interface address plan"
+        verbose_name_plural = "interface address plans"
+
+
+class AddressRange(models.Model):
+    """A named block inside an interface's subnet, e.g. switches in 10.x.10.10-29."""
+
+    logical_interface = models.ForeignKey(LogicalInterface, on_delete=models.CASCADE, related_name="address_ranges")
+    name = models.CharField(max_length=60)
+    addresses = models.CharField(
+        max_length=120,
+        validators=[validate_range],
+        help_text="start-end with x for the site part, e.g. 10.x.10.10-29 (a bare number replaces the last part), "
+        "or relative to the subnet: +10-+29.",
+    )
+    description = models.CharField(max_length=200, blank=True)
+
+    def __str__(self):
+        return f"{self.logical_interface}: {self.name}"
+
+    class Meta:
+        ordering = ["logical_interface__sort_key", "addresses", "name"]
+        constraints = [
+            models.UniqueConstraint(fields=["logical_interface", "name"], name="one_range_name_per_interface")
+        ]
+
+
+class DnsBase(models.Model):
+    """A named per-site DNS value, such as each site's AD DNS servers or its domain suffix."""
+
+    SERVERS, DOMAINS = "servers", "domains"
+    name = models.CharField(
+        max_length=40,
+        unique=True,
+        help_text="Used in preference lists, e.g. ad as this.ad, others.ad or Cloud.ad. Letters, digits, - and _.",
+    )
+    kind = models.CharField(
+        "Holds", max_length=10, choices=[(SERVERS, "DNS servers"), (DOMAINS, "Domains")], default=SERVERS
+    )
+    default = models.CharField(
+        "Default value",
+        max_length=300,
+        blank=True,
+        help_text="Used at every site without its own value below. DNS servers: addresses, templates such as "
+        "10.x.10.5 (resolved with each site's prefix) or host alias names. Domains: domain names.",
+    )
+    description = models.CharField(max_length=200, blank=True)
+
+    def clean(self):
+        if not BASE_NAME.match(self.name or "") or self.name.lower() in RESERVED_BASES:
+            raise ValidationError(
+                {"name": "Use letters, digits, - and _, starting with a letter; this, others and router are reserved."}
+            )
+        if Firewall.objects.filter(name__iexact=self.name).exists():
+            raise ValidationError({"name": "A firewall has this name; pick another so references stay unambiguous."})
+        aliases = {a.name: a.content for a in Alias.objects.filter(type="host")}
+        problems = check_base_value(self.default, self.kind, aliases)
+        if problems:
+            raise ValidationError({"default": "; ".join(problems) + "."})
+        self.default = ", ".join(preference_tokens(self.default))
+
+    def __str__(self):
+        return self.name
+
+    class Meta:
+        ordering = ["kind", "name"]
+        verbose_name = "DNS base"
+
+
+class DnsBaseValue(models.Model):
+    base = models.ForeignKey(DnsBase, on_delete=models.CASCADE, related_name="site_values")
+    firewall = models.ForeignKey(Firewall, on_delete=models.CASCADE, related_name="dns_values")
+    value = models.CharField(
+        max_length=300, help_text="This site's value in order; replaces the default. Write none for no value here."
+    )
+
+    def clean(self):
+        if self.base_id:
+            aliases = {a.name: a.content for a in Alias.objects.filter(type="host")}
+            problems = check_base_value(self.value, self.base.kind, aliases)
+            if problems:
+                raise ValidationError({"value": "; ".join(problems) + "."})
+        self.value = ", ".join(preference_tokens(self.value))
+
+    def __str__(self):
+        return f"{self.base} at {self.firewall}"
+
+    class Meta:
+        ordering = ["firewall__position", "firewall__name"]
+        verbose_name = "site value"
+        constraints = [models.UniqueConstraint(fields=["base", "firewall"], name="one_dns_value_per_site")]
+
+
+def dns_lists():
+    """All DNS preference lists as the resolver expects them: {lower name: {name, dns_servers, search_domains}}."""
+    return {
+        p.name.lower(): {"name": p.name, "dns_servers": p.dns_servers, "search_domains": p.search_domains}
+        for p in DnsPreference.objects.all()
+    }
+
+
+def dns_bases():
+    """All DNS bases as the resolver expects them: {lower name: {name, kind, default, values}}."""
+    return {
+        base.name.lower(): {
+            "name": base.name,
+            "kind": base.kind,
+            "default": base.default,
+            "values": {value.firewall_id: value.value for value in base.site_values.all()},
+        }
+        for base in DnsBase.objects.prefetch_related("site_values")
+    }
+
+
+class DnsPreference(models.Model):
+    """An ordered DNS server and search-domain list, written once and resolved at each site."""
+
+    name = models.CharField(max_length=60, unique=True)
+    dns_servers = models.CharField(
+        "DNS servers",
+        max_length=500,
+        blank=True,
+        help_text="In order, e.g. this.ad, Cloud.ad, others.ad, router. this.<base> = this site's value of a DNS "
+        "base; others.<base> = every other site's, in the fleet order; <base> = this site's, then the others'; "
+        "<firewall>.<base> = one site's; router = the firewall on the interface; list:<name> = another list's. "
+        "Addresses, templates (10.x.10.5) and host alias names work too. Repeats keep their first position.",
+    )
+    search_domains = models.CharField(
+        "Domain search",
+        max_length=500,
+        blank=True,
+        help_text="In order, e.g. this.corp, others.corp: domain bases with the same this./others./<firewall>. "
+        "prefixes, or literal domains.",
+    )
+    is_default = models.BooleanField(
+        "Default", default=False, help_text="New DHCP scopes start with this list. Only one list is the default."
+    )
+    description = models.CharField(max_length=200, blank=True)
+
+    def clean(self):
+        aliases = {a.name: a.content for a in Alias.objects.filter(type="host")}
+        names = set(Firewall.objects.values_list("name", flat=True))
+        bases = dns_bases()
+        lists = dns_lists()
+        lists[(self.name or "").lower()] = {
+            "name": self.name,
+            "dns_servers": self.dns_servers,
+            "search_domains": self.search_domains,
+        }
+        errors = {}
+        for field, kind in (("dns_servers", "servers"), ("search_domains", "search")):
+            problems = check_preference(getattr(self, field), kind, names, aliases, bases, set(lists), self.name)
+            # Lists can include lists; a loop through other lists is reported here too.
+            problems += [
+                p
+                for p in expand_lists(getattr(self, field), kind, lists, ((self.name or "").lower(),))[1]
+                if p not in problems and "includes itself" in p
+            ]
+            if problems:
+                errors[field] = "; ".join(problems) + "."
+            setattr(self, field, ", ".join(preference_tokens(getattr(self, field))))
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            super().save(*args, **kwargs)
+            if self.is_default:
+                DnsPreference.objects.exclude(pk=self.pk).filter(is_default=True).update(is_default=False)
+
+    def __str__(self):
+        return self.name
+
+    class Meta:
+        ordering = ["-is_default", "name"]
+        verbose_name = "DNS preference list"
+
+
+class DhcpScope(ScopedPolicy):
+    """DHCPv4 settings for one logical interface, written once and resolved per site."""
+
+    logical_interface = models.ForeignKey(LogicalInterface, on_delete=models.CASCADE, related_name="dhcp_scopes")
+    name = models.CharField(max_length=60, unique=True)
+    enabled = models.BooleanField(default=True)
+    dynamic_range = models.CharField(
+        max_length=120,
+        blank=True,
+        validators=[validate_range],
+        help_text="Addresses handed out dynamically, e.g. 10.x.47.0-250 or +1024-+2000. Empty: reservations only.",
+    )
+    gateway = models.CharField(
+        max_length=200,
+        blank=True,
+        default="0.0.0.0",
+        help_text="0.0.0.0 means this firewall's address on the interface. Empty sends no gateway.",
+    )
+    dns_servers = models.CharField(
+        "DNS servers",
+        max_length=500,
+        blank=True,
+        default="router",
+        help_text="In order: DNS preference lists (list:<name>), DNS bases (this.ad, others.ad, Cloud.ad), router "
+        "(the firewall on the interface, also 0.0.0.0), addresses or templates (10.x.10.5), offsets (+5) or host "
+        "aliases. An address that comes up again later is skipped, so its first mention sets its priority. The "
+        "domain search list follows the preference lists here, in the same order.",
+    )
+    ntp_servers = models.CharField("NTP servers", max_length=300, blank=True, help_text="Same notation as DNS.")
+    domain_name = models.CharField(max_length=253, blank=True)
+    lease_time = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(60)], help_text="Seconds. Empty: the server default."
+    )
+    description = models.CharField(max_length=200, blank=True)
+
+    def __str__(self):
+        return self.name
+
+    class Meta:
+        ordering = ["logical_interface__sort_key", "name"]
+        verbose_name = "DHCP scope"
+
+
+class DhcpOption(models.Model):
+    scope = models.ForeignKey(DhcpScope, on_delete=models.CASCADE, related_name="options")
+    code = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(254)])
+    kind = models.CharField("Type", max_length=10, choices=OPTION_TYPES, default="ip")
+    value = models.CharField(
+        max_length=500,
+        help_text="IP types take the same notation as DNS servers. UniFi: the controller address (encoded as "
+        "sub-option 1). Hex: bytes such as 01:04:0a:14:0a:05.",
+    )
+    description = models.CharField(max_length=100, blank=True)
+
+    def clean(self):
+        try:
+            check_option_value(self.kind, self.value)
+        except TemplateError as exc:
+            raise ValidationError({"value": str(exc)}) from None
+
+    def __str__(self):
+        return f"option {self.code}"
+
+    class Meta:
+        ordering = ["code"]
+        verbose_name = "DHCP option"
+        constraints = [models.UniqueConstraint(fields=["scope", "code"], name="one_dhcp_option_code_per_scope")]
+
+
+class StaticReservation(models.Model):
+    """A fixed address for one device at one site; portable between Dnsmasq and Kea."""
+
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    firewall = models.ForeignKey(Firewall, on_delete=models.CASCADE, related_name="reservations")
+    logical_interface = models.ForeignKey(LogicalInterface, on_delete=models.PROTECT, related_name="reservations")
+    ip_address = models.GenericIPAddressField("IP address", protocol="IPv4")
+    mac_address = models.CharField("MAC address", max_length=17)
+    hostname = models.CharField(max_length=63, blank=True)
+    description = models.CharField(max_length=200, blank=True, validators=[MaxLengthValidator(DESCRIPTION_MAX - 20)])
+    remote_uuid = models.CharField(
+        max_length=100, blank=True, editable=False, help_text="Device reservation this was imported from."
+    )
+
+    def clean(self):
+        mac = normalize_mac(self.mac_address)
+        if not mac:
+            raise ValidationError({"mac_address": "Enter a MAC address such as aa:bb:cc:dd:ee:ff."})
+        self.mac_address = mac
+        if self.hostname and not HOSTNAME.match(self.hostname):
+            raise ValidationError({"hostname": "Use letters, digits and hyphens (no dots), up to 63 characters."})
+        problem = reservation_subnet_problem(self)
+        if problem:
+            raise ValidationError({"ip_address": problem})
+
+    def __str__(self):
+        return f"{self.hostname or self.mac_address} ({self.ip_address})"
+
+    class Meta:
+        ordering = ["firewall__position", "firewall__name", "logical_interface__sort_key", "ip_address"]
+        constraints = [
+            models.UniqueConstraint(fields=["firewall", "ip_address"], name="one_reservation_per_address"),
+            models.UniqueConstraint(
+                fields=["firewall", "logical_interface", "mac_address"], name="one_reservation_per_mac"
+            ),
+        ]
+
+
+def reservation_subnet_problem(reservation):
+    """Why a reservation's address doesn't belong to its interface at its site, or ''."""
+    if not reservation.firewall_id or not reservation.logical_interface_id or not reservation.ip_address:
+        return ""
+    addressing = InterfaceAddressing.objects.filter(logical_interface_id=reservation.logical_interface_id).first()
+    if addressing is None or not addressing.ipv4_address:
+        return ""  # No address plan to check against.
+    planned = interface_plan(addressing, reservation.firewall)[4]
+    if not planned or "error" in planned:
+        return ""
+    address = ipaddress.ip_address(reservation.ip_address)
+    if address not in planned["subnet"]:
+        return f"{address} is outside {planned['subnet']}, the {reservation.logical_interface} subnet at {reservation.firewall}."
+    if address in (planned["subnet"].network_address, planned["subnet"].broadcast_address, planned["router"]):
+        return f"{address} is the network, broadcast or firewall address of {planned['subnet']}."
+    return ""
