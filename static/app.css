@@ -604,3 +604,7 @@ select.opn-native { position: absolute !important; width: 1px !important; height
 .opn-token-hint { color: var(--opn-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .opn-tokens-menu .opn-picker-option.is-active .opn-token-hint { color: inherit; }
 .opn-token-new .opn-token-option { font-style: italic; }
+/* Settings › Updates */
+.update-changes ul { margin: 4px 0 10px; padding-left: 18px; }
+.update-changes li { margin: 2px 0; }
+#update-log { max-height: 420px; overflow: auto; white-space: pre-wrap; font-size: 12px; }

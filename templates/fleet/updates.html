@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% load static %}{% block title %}Updates · OPNmanager{% endblock %}
+{% block content %}<div class="page-title"><h1>Settings: Updates</h1><p>Install a newer version of OPNmanager from GitHub. This updates the manager only; firewall firmware is under System › Firmware.</p></div>
+<section class="panel explainer"><h2>Installed version</h2>
+<p>{% if current %}<code>{{ current|slice:":12" }}</code>{% if state.revision.ref and state.revision.ref != current %} from <code>{{ state.revision.ref }}</code>{% endif %}{% if state.revision.built_at %}, installed {{ state.revision.built_at }}{% endif %}{% else %}Unknown: this copy wasn't installed by the updater (for example a git checkout run with <code>scripts/run-local.sh</code>).{% endif %}</p></section>
+{% if state.mode == "container" %}<div class="notice">This copy runs in a container. Update it by pulling a newer image and recreating the container; migrations run when it starts.</div>
+{% elif state.mode == "off" %}<div class="notice">Updating from this page is turned off. Installations made with <code>deploy/bootstrap.sh</code> turn it on (<code>OPNMANAGER_SELF_UPDATE=1</code> and <code>OPNMANAGER_UPDATE_DIR</code> in <code>/srv/opnmanager/env</code>); a git checkout updates with <code>git pull --ff-only</code> and the setup script.</div>
+{% else %}
+<div id="update-status" data-status-url="{% url 'updates_status' %}" data-busy="{{ busy|yesno:'1,0' }}">
+{% if busy %}<div class="notice info"><strong>Working:</strong> <span data-update-message>{% if st.message and st.state == "running" or st.state == "checking" %}{{ st.message }}{% else %}Waiting for the updater to start{% endif %}</span>. This page follows along; OPNmanager may be unavailable for a few seconds while it restarts. If it keeps waiting for the updater to start, check <code>systemctl status opnmanager-update.path</code> on the server.</div>
+{% elif st.state == "failed" %}<div class="notice error"><strong>The last update task failed.</strong> {{ st.message }}. The log below says why.</div>
+{% elif st.message %}<div class="notice success">{{ st.message }}{% if st.finished_at %} ({{ st.finished_at }}){% endif %}.</div>{% endif %}
+</div>
+<section class="panel explainer"><h2>Available</h2>
+{% if not st.checked_at %}<p>Not checked yet.</p>
+{% elif available %}<p>A newer version is available on <code>{{ st.branch }}</code>: <code>{{ latest|slice:":12" }}</code>. Checked {{ st.checked_at }}.</p>
+{% if st.commits %}<details class="update-changes" open><summary>{{ st.commits|length }} change{{ st.commits|length|pluralize }}{% if st.commits|length == 50 %} (newest 50){% endif %}</summary><ul>{% for c in st.commits %}<li><code>{{ c.sha|slice:":7" }}</code> {{ c.subject }} <span class="help">{{ c.date|slice:":10" }}</span></li>{% endfor %}</ul></details>{% endif %}
+{% else %}<p>Up to date with <code>{{ st.branch }}</code>. Checked {{ st.checked_at }}.</p>{% endif %}
+<form method="post">{% csrf_token %}<button class="button" name="action" value="check" {% if busy %}disabled{% endif %}>Check for updates</button></form>
+</section>
+{% if available or st.can_rollback %}<section class="panel explainer"><h2>Install or go back</h2>
+<p>The updater installs the new version beside the current one, waits for the job worker to finish any device job it is running (queued jobs wait and run afterwards), backs up the database, migrates it, and restarts OPNmanager. If the new version doesn't start, it goes back to the current one by itself.</p>
+{% if active_jobs %}<div class="notice warning">{{ active_jobs }} device job{{ active_jobs|pluralize }} {{ active_jobs|pluralize:"is,are" }} queued or running. The update waits for the running job to finish before it restarts anything.</div>{% endif %}
+<form method="post">{% csrf_token %}<p><label><input type="checkbox" name="confirm" value="yes"> I understand OPNmanager restarts and is unavailable for a short time.</label></p>
+{% if available %}<input type="hidden" name="sha" value="{{ latest }}"><button class="button primary" name="action" value="apply" {% if busy %}disabled{% endif %}>Install {{ latest|slice:":7" }}</button>{% endif %}
+{% if st.can_rollback %}<button class="button" name="action" value="rollback" {% if busy %}disabled{% endif %}>Go back to the previous version</button><p class="help">Going back restores the database as it was before the last update if that update changed it: changes made since then are lost.</p>{% endif %}
+</form></section>{% endif %}
+<section class="panel explainer"><details {% if busy or st.state == "failed" %}open{% endif %}><summary>Log of the last update task</summary><pre id="update-log">{{ state.log|default:"Nothing yet." }}</pre></details></section>
+<script defer src="{% static 'updates.js' %}"></script>
+{% endif %}{% endblock %}

@@ -25,7 +25,13 @@ if not SECRET_KEY:
         except FileExistsError:
             pass
     SECRET_KEY = keyfile.read_text().strip()
-ALLOWED_HOSTS = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",")
+ALLOWED_HOSTS = [
+    h.strip() for h in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if h.strip()
+]
+# The updater's health check (deploy/update.sh) calls http://localhost:<port>/healthz on the same machine.
+if "localhost" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append("localhost")
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -95,10 +101,16 @@ HTTPS_ONLY = os.getenv("OPNMANAGER_HTTPS", "0" if DEBUG or LOCAL_SERVER else "1"
 SESSION_COOKIE_SECURE = HTTPS_ONLY
 CSRF_COOKIE_SECURE = HTTPS_ONLY
 SECURE_SSL_REDIRECT = HTTPS_ONLY
+SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
 if os.getenv("DJANGO_TRUST_PROXY", "0") == "1":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
+# Updates (fleet/updates.py, deploy/update.sh). Off unless deploy/bootstrap.sh (or you) turn it on. In a container image
+# OPNMANAGER_IN_CONTAINER is set instead: update by pulling a new image.
+SELF_UPDATE = os.getenv("OPNMANAGER_SELF_UPDATE", "0") == "1"
+UPDATE_DIR = os.getenv("OPNMANAGER_UPDATE_DIR", "")
+IN_CONTAINER = os.getenv("OPNMANAGER_IN_CONTAINER", "0") == "1"
 from fleet.oidc_storage import load as load_oidc_configuration  # noqa: E402 (needs DATA_DIR)
 
 try:

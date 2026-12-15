@@ -1,0 +1,10 @@
+# /etc/caddy/Caddyfile when bootstrap.sh installs Caddy (OPNMANAGER_CADDY=1): HTTPS in front of Gunicorn on this
+# machine. With a public DNS name Caddy gets a certificate automatically; for a name only your LAN knows, bootstrap.sh
+# adds "tls internal" (Caddy's own CA: trust it in your browser, or use your own reverse proxy instead). Skip it if
+# another reverse proxy (Nginx Proxy Manager, Traefik, a Caddy elsewhere) already handles HTTPS: point that at port
+# 8000.
+{$OPNMANAGER_HOST} {
+	{$OPNMANAGER_TLS}
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+}

@@ -1,0 +1,15 @@
+# Looks for a newer version once a day, so the Updates page can say one is available. Never installs anything.
+[Unit]
+Description=OPNmanager check for updates
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=opnmanager
+Group=opnmanager
+WorkingDirectory=/srv/opnmanager
+ExecStart=/srv/opnmanager/current/deploy/update.sh check
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

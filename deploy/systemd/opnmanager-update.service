@@ -1,0 +1,17 @@
+# Carries out one update request (deploy/update.sh run-request): check, install a version, or roll back. It stops
+# and restarts the web server and worker through sudo (deploy/sudoers), so no NoNewPrivileges here.
+[Unit]
+Description=OPNmanager update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=opnmanager
+Group=opnmanager
+WorkingDirectory=/srv/opnmanager
+ExecStart=/srv/opnmanager/current/deploy/update.sh run-request
+# Includes waiting for a running device job to finish before the worker stops.
+TimeoutStartSec=45min
+PrivateTmp=yes
+ProtectHome=yes

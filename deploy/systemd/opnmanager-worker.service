@@ -1,0 +1,26 @@
+# The OPNmanager job worker (manage.py run_jobs): every device write (rule deploys, definition syncs, virtual IP,
+# DHCP and interface-address changes) runs here. Exactly one per data folder. On stop it finishes the job it is
+# running first, so the stop timeout is long.
+[Unit]
+Description=OPNmanager job worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=opnmanager
+Group=opnmanager
+UMask=0077
+EnvironmentFile=/srv/opnmanager/env
+WorkingDirectory=/srv/opnmanager/current
+ExecStart=/srv/opnmanager/current/.venv/bin/python manage.py run_jobs
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=15min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

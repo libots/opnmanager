@@ -16,7 +16,11 @@ Files: `config/settings.py`, `fleet/auth.py`, `fleet/accounts.py`, `fleet/middle
 | `OPNMANAGER_SNAPSHOT_RETENTION` | Snapshots kept per firewall (default 50, `0` = all) |
 | `OPNMANAGER_HTTPS` | Secure cookies + SSL redirect (default on unless DEBUG/LOCAL) |
 | `DJANGO_TRUST_PROXY=1` | Trust `X-Forwarded-Proto` |
-| `DJANGO_ALLOWED_HOSTS`, `OPNMANAGER_BIND`, `OPNMANAGER_STATIC_ROOT` | Usual meanings |
+| `DJANGO_ALLOWED_HOSTS`, `OPNMANAGER_BIND`, `OPNMANAGER_STATIC_ROOT` | Usual meanings; `localhost` is always added to the allowed hosts (the updater's `/healthz` check) |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | Comma-separated origins (`https://opnmanager.example.lan`) for a proxy that doesn't pass the original `Host` |
+| `OPNMANAGER_SELF_UPDATE=1`, `OPNMANAGER_UPDATE_DIR` | Turn on Settings › Updates; both are written by `deploy/bootstrap.sh` ([deployment.md](deployment.md#updates-deployupdatesh-settings--updates)) |
+| `OPNMANAGER_IN_CONTAINER=1` | Updates page explains image pulls instead of offering to install |
+| `OPNMANAGER_UPDATE_REPO`, `_BRANCH`, `_KEEP_RELEASES`, `_KEEP_BACKUPS` | Read by `deploy/update.sh` only, from `/srv/opnmanager/env` |
 | `OPNMANAGER_CREDENTIAL_KEY` | Fernet key; else `DATA_DIR/.credentials-key` is generated |
 | `OIDC_ENABLED`, `OIDC_*` | OIDC provider; overridden by saved UI settings |
 | `<PREFIX>_API_KEY` / `_API_SECRET` | Per-firewall env credentials (`Firewall.credential_prefix`) |

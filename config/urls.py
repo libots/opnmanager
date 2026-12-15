@@ -2,7 +2,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
-from fleet import interface_views, ipam_views, views
+from fleet import interface_views, ipam_views, update_views, views
 from fleet import management_views as management
 from fleet.accounts import InitialPasswordChangeView, LocalLoginView
 
@@ -51,6 +51,9 @@ urlpatterns = [
     path("firewalls/<int:pk>/rules/import/", views.adopt_rules, name="adopt_rules"),
     path("jobs/<int:pk>/", views.job_detail, name="job"),
     path("settings/", views.settings_page, name="settings"),
+    path("settings/updates/", update_views.updates_page, name="updates"),
+    path("settings/updates/status/", update_views.updates_status, name="updates_status"),
+    path("healthz", update_views.healthz, name="healthz"),
     path("accounts/login/", LocalLoginView.as_view(), name="login"),
     path("accounts/password_change/", InitialPasswordChangeView.as_view(), name="password_change"),
     path("accounts/", include("django.contrib.auth.urls")),

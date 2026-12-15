@@ -1,0 +1,11 @@
+# Starts opnmanager-update.service when the Updates page asks for something (fleet/updates.py writes request.json).
+# The web server itself never downloads code or restarts anything.
+[Unit]
+Description=OPNmanager update requests
+
+[Path]
+PathExists=/srv/opnmanager/update/request.json
+Unit=opnmanager-update.service
+
+[Install]
+WantedBy=multi-user.target

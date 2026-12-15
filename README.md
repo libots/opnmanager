@@ -6,6 +6,71 @@ The GUI supports searchable multiselects, interface groups, rule categories, ado
 
 Built on **Django** for users, groups, sessions, CSRF protection, administration and database migrations; **Mozilla django-oidc** handles the OIDC authorization flow. See [THIRD_PARTY.md](THIRD_PARTY.md) for upstream projects and licenses. We depend on maintained packages rather than copying their authentication code.
 
+## Install on a Proxmox LXC
+
+The recommended way to run OPNmanager for real. It installs into `/srv/opnmanager`, runs the web server and the job
+worker as systemd services under their own `opnmanager` user, and updates itself from **Settings › Updates** without a
+terminal. Developer details: [docs/deployment.md](docs/deployment.md).
+
+1. **Create the container.** In Proxmox, create an unprivileged LXC from a **Debian 13** or **Ubuntu 24.04** template
+   (Python 3.12 or newer): 1 CPU, 1 GB memory and 8 GB disk are plenty. Keep the **Nesting** feature on (the default
+   for new unprivileged containers); the services use systemd's sandboxing, which needs it. It needs to reach your firewalls' management
+   addresses and `github.com`. Give it a DNS name, for example `opnmanager.example.lan`.
+2. **Install.** In the container's console, as root:
+
+   ```sh
+   apt-get update && apt-get install -y git
+   git clone https://github.com/libots/opnmanager.git /root/opnmanager
+   OPNMANAGER_HOST=opnmanager.example.lan /root/opnmanager/deploy/bootstrap.sh system
+   /root/opnmanager/deploy/bootstrap.sh deploy
+   ```
+
+   `system` installs packages, creates the `opnmanager` user, writes the settings file `/srv/opnmanager/env` (with a
+   generated `DJANGO_SECRET_KEY`) and installs the systemd units. `deploy` installs the newest version, starts it and
+   prints the **admin** account's one-time password, once. Both are safe to run again.
+3. **HTTPS.** Pick how the manager is reached with `OPNMANAGER_PROXY` on the `system` step:
+   - `external` (default): your existing reverse proxy (Nginx Proxy Manager, Traefik, Caddy, HAProxy on OPNsense)
+     terminates HTTPS for `opnmanager.example.lan` and forwards to the container's port 8000. Allow only the proxy to
+     reach port 8000.
+   - `caddy`: installs Caddy in the container. With a public DNS name it gets a certificate automatically; for a name
+     only your LAN knows (`.lan`, `.home.arpa`, no dot) it uses Caddy's own CA, which your browser must trust.
+   - `none`: plain `http://<container address>:8000`, only for trying it on a trusted network. Sign-in works over
+     HTTP here because `OPNMANAGER_HTTPS=0` is written for you.
+4. **Sign in** as `admin` with the printed password and choose a new one.
+
+Change settings in `/srv/opnmanager/env` (mode 600), then `systemctl restart opnmanager opnmanager-worker`. Logs:
+`journalctl -u opnmanager -u opnmanager-worker -u opnmanager-update`. To run a management command (for example
+`changepassword admin`):
+
+```sh
+sudo -u opnmanager bash -c 'set -a; . /srv/opnmanager/env; set +a; cd /srv/opnmanager/current && .venv/bin/python manage.py changepassword admin'
+```
+
+### Updates
+
+**Settings › Updates** (superusers) shows the installed version and, after **Check for updates** (or the daily
+check), the changes waiting on GitHub. **Install** downloads the new version beside the running one, waits for the job
+worker to finish any device job it is running, backs up the database, migrates it and restarts OPNmanager; the page
+follows along and shows the log. If the new version doesn't start, the updater goes back to the old one and restores
+the database by itself. **Go back to the previous version** undoes the last update; if that update changed the
+database, changes made since then are lost. Every request is recorded in the audit log.
+
+Set `OPNMANAGER_SELF_UPDATE=0` in the env file to keep the page read-only. The same updater runs from a shell:
+`sudo -u opnmanager /srv/opnmanager/current/deploy/update.sh check | apply | rollback`.
+
+### Backups
+
+A Proxmox backup of the container covers everything (code, settings, database and keys). Otherwise back up
+`/srv/opnmanager/env` and `/srv/opnmanager/data/` together: `data/.credentials-key` decrypts the stored firewall API
+credentials and OIDC secret, so a database without it can't reach your firewalls. The copies in
+`/srv/opnmanager/backups/` are made before each update for rolling back; they live on the same disk.
+
+### Docker
+
+Not packaged yet. Everything the app writes is in its data folder and every setting is an environment variable, so a
+container image can be added later without changing the LXC layout; [docs/deployment.md](docs/deployment.md)
+("Containers (later)") lists what it would need.
+
 ## Run on a local server
 
 Python 3.12 is the tested runtime. Run these commands from the checkout:
@@ -44,7 +109,7 @@ export OPNMANAGER_BIND=0.0.0.0:8000
 
 Local mode serves HTTP by default. Use it on your own host or trusted management network. For ongoing LAN use, put it behind an HTTPS reverse proxy. Set `OPNMANAGER_HTTPS=1` for HTTPS-only redirects and secure cookies; set `DJANGO_TRUST_PROXY=1` only when the trusted reverse proxy strips client-supplied forwarding headers and sends `X-Forwarded-Proto: https`. Do not expose the bootstrap login over an untrusted network. Application HTTPS settings never disable TLS verification for connections to firewalls.
 
-### Persistent data and future containers
+### Persistent data
 
 By default the SQLite database (`db.sqlite3`) and generated signing key (`.local-secret`) stay in the checkout for compatibility with the initial version. Both are ignored by Git. To separate application data from the source code, set this consistently for **setup, startup, backups and management commands**:
 
@@ -57,7 +122,7 @@ export OPNMANAGER_DATA_DIR=/var/lib/opnmanager
 
 The directory is created with owner-only permissions by the scripts' umask when it does not exist. An existing directory's permissions are left unchanged. Changing the data directory selects a different database; it does not move or erase the old one. To relocate existing data, stop the server, back up and copy both the database and signing key to the new directory with appropriate ownership, then restart with the new path. Keep credentials and backups private.
 
-A future container can use the same Gunicorn application and environment variables, with `OPNMANAGER_DATA_DIR=/data` backed by a persistent volume. Static assets can be baked into the image or collected to `OPNMANAGER_STATIC_ROOT`. No Docker image/Compose deployment is included or tested yet. SQLite is appropriate for this initial single-server setup; multiple replicas need a shared database and separate deployment work.
+For a container later, see "Install on a Proxmox LXC › Docker" above. SQLite is appropriate for this single-server setup; multiple replicas need a shared database and separate deployment work.
 
 ### Development and offline demo
 
@@ -213,11 +278,11 @@ ruff check .
 
 The tests exercise interface resolution, all/selected targeting, drift, conflicts, alias ordering, stale-plan rejection, synchronization/readback/failure, permissions, import validation, API request behavior and OIDC identity boundaries. API operations are mocked in tests; this does not establish live OPNsense compatibility.
 
-For deployment set `DJANGO_DEBUG=0`, a strong `DJANGO_SECRET_KEY`, and explicit `DJANGO_ALLOWED_HOSTS`. HTTPS redirects and secure cookies are enabled by default. The local launcher already runs Gunicorn and serves collected static files with WhiteNoise. For production, use an HTTPS ingress, protect API credentials and CA files, and back up the database, signing key and credential encryption key. Production database configuration, rate limiting, task scheduling, high availability and container packaging remain deployment work; Django's development server is not a production server. Don't enable forwarded-host/proto trust unless your ingress strips untrusted forwarding headers.
+For deployment set `DJANGO_DEBUG=0`, a strong `DJANGO_SECRET_KEY`, and explicit `DJANGO_ALLOWED_HOSTS`. HTTPS redirects and secure cookies are enabled by default. The local launcher already runs Gunicorn and serves collected static files with WhiteNoise. For production, use an HTTPS ingress, protect API credentials and CA files, and back up the database, signing key and credential encryption key. The LXC install above sets all of this up. Rate limiting, high availability and container packaging remain deployment work; Django's development server is not a production server. Don't enable forwarded-host/proto trust unless your ingress strips untrusted forwarding headers.
 
 ## Upgrade an existing local installation
 
-Stop the server with Ctrl+C, keep your existing data-directory and host environment settings, then run:
+This is for a git checkout run with the local scripts; an LXC install updates from **Settings › Updates**. Stop the server with Ctrl+C, keep your existing data-directory and host environment settings, then run:
 
 ```sh
 git pull --ff-only
