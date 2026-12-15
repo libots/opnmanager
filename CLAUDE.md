@@ -40,6 +40,8 @@ fleet/             the only app
   test_*.py tests.py    Django TestCase suite; testing.py = runner + make_rule() → docs/testing.md
 templates/ static/ shell, fleet pages, admin overrides; app.css, opn-dialog.js, rules.js, opn-select.js, ipam.js, icons/
 scripts/           setup-local.sh, run-local.sh (migrate, worker, Gunicorn)  → docs/deployment.md
+deploy/            LXC install: bootstrap.sh, update.sh (self-update, rollback), systemd/, sudoers, Caddyfile
+                   (fleet/updates.py + update_views.py = Settings › Updates page and /healthz)
 examples/          snapshot.json: the normalized snapshot import format
 ```
 
@@ -56,7 +58,8 @@ export DJANGO_DEBUG=1                                        # required locally 
 .venv/bin/python manage.py makemigrations --check --dry-run
 ```
 
-CI (`.github/workflows/test.yml`, Python 3.12): ruff format check, ruff lint, tests, missing-migration check.
+CI (`.github/workflows/test.yml`, Python 3.12): ruff format check, ruff lint, shellcheck (`deploy/`, `scripts/`), tests,
+missing-migration check.
 Dependencies are pinned in `requirements.txt`; vendored assets are listed in `THIRD_PARTY.md`.
 
 ## Conventions

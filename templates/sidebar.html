@@ -46,7 +46,8 @@
     {% if user.is_staff and perms.auth.view_group %}<a href="/admin/auth/group/">Manage Groups</a>{% endif %}
     <a href="/admin/">Administration</a>
     {% if user.is_superuser %}<a href="{% url 'oidc_options' %}">Authentication Options</a>
-    <a href="{% url 'backup_restore' %}">Backup &amp; Restore</a>{% endif %}
+    <a href="{% url 'backup_restore' %}">Backup &amp; Restore</a>
+    <a href="{% url 'updates' %}">Updates</a>{% endif %}
   </div></details>
 </nav>
 <script>

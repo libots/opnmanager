@@ -77,12 +77,14 @@ showing nothing changed since the snapshot, (3) the per-firewall write lock, and
 
 ## Runtime characteristics
 
-- **Web**: Gunicorn (`config.wsgi`), 1 worker × 2 threads in `scripts/run-local.sh`. Views plan, render reviews,
+- **Web**: Gunicorn (`config.wsgi`), 1 worker × 2 threads (`opnmanager.service` on the LXC, `scripts/run-local.sh` locally). Views plan, render reviews,
   pull snapshots and *enqueue* writes. Pulls, inventory refreshes and firmware requests run synchronously in the
   request.
 - **Worker**: `manage.py run_jobs` runs `DeviceJob`s (rule deploys, definition syncs, VIP apply/delete, DHCP
   reservation syncs, interface-address pushes) one at a time.
   Exactly one worker per data directory; on start it marks leftover `running` jobs `interrupted`.
+- **Updates**: `deploy/update.sh`, run by systemd when Settings › Updates writes a request (`fleet/updates.py`);
+  release folders with automatic rollback. See [deployment.md](deployment.md).
 - **Storage**: SQLite at `DATA_DIR/db.sqlite3` (`OPNMANAGER_DATA_DIR`, default the repo root). Lock files, the signing
   key, the credential key and OIDC settings live there too. Single-host by design. See [deployment.md](deployment.md).
 - No Celery/Redis, no Node build, no external DB. Static files: WhiteNoise. Single organization: permissions are

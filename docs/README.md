@@ -17,7 +17,7 @@ Read only the files your task needs.
 | Address plan templates, DNS options, DHCP scopes, ranges, reservations and leases (Dnsmasq/Kea), interface-address push | [ipam.md](ipam.md) |
 | Settings, login/OIDC, permissions, credential encryption, data-dir files | [auth-and-secrets.md](auth-and-secrets.md) |
 | Running and writing tests, the mocked device | [testing.md](testing.md) |
-| Processes, scripts, run modes, `DATA_DIR`, what production still needs | [deployment.md](deployment.md) |
+| LXC install (`deploy/`), systemd units, self-update and rollback, local scripts, run modes, `DATA_DIR`, containers | [deployment.md](deployment.md) |
 | Why things are the way they are | [decisions.md](decisions.md) |
 | Cross-cutting gotchas | [pitfalls.md](pitfalls.md) |
 

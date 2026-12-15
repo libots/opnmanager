@@ -1,0 +1,4 @@
+# /etc/sudoers.d/opnmanager (mode 440; check with visudo -cf): the only things the opnmanager user may run as root,
+# used by deploy/update.sh around switching releases. The words must match update.sh's OPNMANAGER_*_CMD defaults
+# exactly.
+opnmanager ALL=(root) NOPASSWD: /usr/bin/systemctl restart opnmanager.service opnmanager-worker.service, /usr/bin/systemctl stop opnmanager-worker.service, /usr/bin/systemctl start opnmanager-worker.service
