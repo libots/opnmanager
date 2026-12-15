@@ -27,68 +27,25 @@ to one device at a time through the OPNsense MVC API.
 
 Nothing writes a device without (1) a human-reviewed plan digest, (2) a fresh device re-read
 showing nothing changed since the snapshot, (3) the per-firewall write lock, and
-(4) a readback check afterwards. See [subsystems/device-writes.md](subsystems/device-writes.md).
+(4) a readback check afterwards. See [device-writes.md](device-writes.md).
 
-## Process model
+## Layers and where things live
 
-- **Web**: Gunicorn (`config.wsgi`), 1 worker × 2 threads in `scripts/run-local.sh`. Views plan,
-  render reviews, pull snapshots, and *enqueue* writes. Pulls, inventory refreshes and firmware
-  requests (which only queue a task on the firewall) run synchronously in the request.
-- **Worker**: `manage.py run_jobs` (`fleet/management/commands/run_jobs.py`). Runs `DeviceJob`s
-  (rule deploys, definition syncs, VIP apply/delete) one at a time. Exactly one worker per data
-  directory.
-  On start it marks leftover `running` jobs `interrupted`.
-- **Storage**: SQLite at `DATA_DIR/db.sqlite3`. `DATA_DIR` = `OPNMANAGER_DATA_DIR` or the repo
-  root. Lock files, the signing key, the credential key and OIDC settings live there too
-  (see [subsystems/auth-and-secrets.md](subsystems/auth-and-secrets.md)).
-- No Celery/Redis, no Node build, no external DB. Static files: WhiteNoise.
-
-## Repository layout
-
-```
-config/              Django project: settings.py (env-driven), urls.py (all routes), wsgi/asgi
-fleet/               The only app. Everything below is in here.
-  models.py          All models (see data-model.md)
-  reconcile.py       Planner: Policy cache, plan_for(), canonical(), RULE_DEFAULTS, snapshot validation
-  rule_identity.py   [om:<12hex>] tags: short_marker, matches, is_managed, tagged/untagged
-  dependencies.py    rule_definitions(): aliases/groups/categories one rule needs
-  alias_patterns.py  Wildcard/range IP pattern compiler (compile_content, 4096-entry cap)
-  snapshot_compare.py Semantic diff used by preflight (ignores annotations/runtime counters)
-  deployment.py      Rule push plan, combined (definitions+rules) plan, savepoint/rollback execution
-  definition_sync.py Alias/group/category sync plan + removals; execution
-  alias_sync.py      Alias-only sync (CLI `sync_aliases`); also home of digest()
-  jobs.py            DeviceJob enqueue/claim/run/recover
-  locks.py           device_write_lock(): per-firewall flock
-  opnsense.py        OPNsenseClient (requests) — the only HTTP client to devices
-  opnsense_errors.py DeviceError, SavepointUnsupported
-  import_rules.py    Adopt snapshot rules into manager policy (atomic, all-or-nothing)
-  mappings.py        Auto-map logical interfaces from unique device labels
-  system_management.py Interface inventory, firmware, VIP read/plan and worker-side apply/delete
-  ipam.py            Address templates (10.x.40.1/21), ranges, DHCP scope resolution/rendering (pure)
-  ipam_checks.py     Overlap warnings across the address plan (site prefixes, subnets, ranges, pools, reservations)
-  interface_push.py  Push planned interface addresses (OPNsense 26.7+ assignment API), reviewed job
-  dhcp.py            Dnsmasq/Kea leases & reservations: read, reservation plan, sync, import
-  ipam_views.py      Addressing pages: address plan, DHCP scopes, ranges, reservations & leases
-  views.py           Dashboard, firewall page, pull/import, rules grid, deploy review, jobs
-  management_views.py Interfaces overview, firmware, VIPs, DNS, OIDC options, deployment overview
-  interface_views.py Fleet: Logical Interfaces matrix and mapping saves
-  admin.py           Django admin = the CRUD editors (RuleAdmin hosts the rule dialog + bulk edit)
-  forms.py           RuleForm, TargetsFormMixin ("Deploy to"), pickers, import/credential/OIDC forms
-  choices.py         ICMP/ICMPv6 types, protocols, well-known ports; protocol_choices()
-  rule_filters.py    Server-side rule grid filtering
-  credentials.py     Fernet-encrypted API credentials
-  auth.py, accounts.py, middleware.py, oidc_storage.py, context.py   Auth
-  retention.py       Snapshot pruning (post_save signal wired in apps.py)
-  templatetags/icons.py  {% icon "name" %} inlines static/icons/<name>.svg
-  management/commands/   bootstrap_admin, run_jobs, plan, sync_aliases, seed_demo
-  migrations/        0001–0026
-  test_*.py, tests.py    Tests (one module per feature area; see testing.md)
-  testing.py         Test runner (temporary DATA_DIR) and make_rule() helper; not a test module
-templates/           base.html/sidebar.html shell; fleet/*; admin overrides; registration/*
-static/              app.css (theme), rules.js (grid), opn-select.js (pickers), rule-editor.*, icons/
-scripts/             setup-local.sh, run-local.sh
-examples/snapshot.json  Normalized snapshot import format
-```
+| Layer | Files | Rule of thumb |
+|---|---|---|
+| Settings/URLs | `config/settings.py`, `config/urls.py` | All config from env vars ([auth-and-secrets.md](auth-and-secrets.md)); every route is in `urls.py`. |
+| Views | `views.py`, `management_views.py`, `interface_views.py`, `ipam_views.py` | Read, plan, review, enqueue. Never write a device inside a request (except firmware requests, which only queue a firewall task). See [ui.md](ui.md). |
+| Editors | `admin.py`, `forms.py`, `choices.py`, `rule_filters.py`, `templatetags/icons.py` | CRUD lives in a restyled Django admin, opened as dialogs over the page (`OpnDialogAdmin`); `RuleAdmin` hosts the rule dialog and bulk edit. |
+| Planning (pure) | `reconcile.py`, `rule_identity.py`, `dependencies.py`, `alias_patterns.py`, `snapshot_compare.py`, `sorting.py` | No device calls, no DB writes, deterministic output. See [planning.md](planning.md). |
+| Addressing | `ipam.py` (pure), `ipam_checks.py` | Address templates, DNS options, DHCP scope rendering (preview only), overlap warnings. See [ipam.md](ipam.md). |
+| Device writes | `deployment.py`, `definition_sync.py`, `alias_sync.py`, `system_management.py` (VIPs), `dhcp.py` (reservations), `interface_push.py`, `jobs.py`, `locks.py` | Digest → lock → preflight → write → readback → snapshot + audit. See [device-writes.md](device-writes.md). |
+| Device HTTP | `opnsense.py`, `opnsense_errors.py` | The only code that talks to firewalls. See [opnsense-client.md](opnsense-client.md). |
+| Import/mappings | `import_rules.py`, `mappings.py` | Lossless, all-or-nothing adoption; explicit mappings. See [import-and-mappings.md](import-and-mappings.md). |
+| Auth/secrets | `auth.py`, `accounts.py`, `middleware.py`, `oidc_storage.py`, `credentials.py`, `context.py` | See [auth-and-secrets.md](auth-and-secrets.md). |
+| Models | `models.py`, `retention.py` (snapshot pruning via a `post_save` signal wired in `apps.py`) | See [data-model.md](data-model.md). |
+| Commands | `management/commands/`: `run_jobs`, `bootstrap_admin`, `plan`, `sync_aliases`, `seed_demo` | |
+| Frontend | `templates/` (`base.html`, `sidebar.html`, `shell_head.html`, `fleet/*`, `admin/*`), `static/` | Vanilla JS, no build. See [ui.md](ui.md). |
+| Tests | `test_*.py`, `tests.py`; `testing.py` (runner + `make_rule`, not a test module) | See [testing.md](testing.md). |
 
 ## Where UI pages come from
 
@@ -98,12 +55,12 @@ examples/snapshot.json  Normalized snapshot import format
   VIPs happens in **Django admin** (`/admin/fleet/...`) with custom forms from `forms.py` and a
   restyled admin shell. The rule list is the custom grid at `/rules/`; the admin rule
   changelist redirects there and the rule add/change form is framed into it as a modal.
-  Details: [subsystems/ui.md](subsystems/ui.md).
+  Details: [ui.md](ui.md).
 
 ## Key flows (entry points)
 
 | Flow | Entry point | Core logic |
-| --- | --- | --- |
+|---|---|---|
 | Pull snapshot | `views.pull_snapshot` | `OPNsenseClient.snapshot`, `mappings.apply_default_mappings` |
 | Drift report | `views.dashboard`, `views.firewall_detail` | `reconcile.plan_for` |
 | Review & deploy | `views.deploy_rules` (GET/POST) | `deployment.combined_plan` → job → `deployment.execute_combined` |
@@ -115,3 +72,17 @@ examples/snapshot.json  Normalized snapshot import format
 | Firmware | `management_views.firmware_task` | `system_management.firmware_action` |
 | Deploy all firewalls | `views.deploy_all` | one `combined_plan` + job per checked firewall |
 | DHCP reservations | `ipam_views.read_dhcp` / `sync_reservations` (job) | `dhcp.refresh_dhcp`, `dhcp.execute_reservation_sync` |
+| Push interface addresses | `ipam_views.push_addresses` (signed review → job) | `interface_push.review` / `execute` |
+
+## Runtime characteristics
+
+- **Web**: Gunicorn (`config.wsgi`), 1 worker × 2 threads in `scripts/run-local.sh`. Views plan, render reviews,
+  pull snapshots and *enqueue* writes. Pulls, inventory refreshes and firmware requests run synchronously in the
+  request.
+- **Worker**: `manage.py run_jobs` runs `DeviceJob`s (rule deploys, definition syncs, VIP apply/delete, DHCP
+  reservation syncs, interface-address pushes) one at a time.
+  Exactly one worker per data directory; on start it marks leftover `running` jobs `interrupted`.
+- **Storage**: SQLite at `DATA_DIR/db.sqlite3` (`OPNMANAGER_DATA_DIR`, default the repo root). Lock files, the signing
+  key, the credential key and OIDC settings live there too. Single-host by design. See [deployment.md](deployment.md).
+- No Celery/Redis, no Node build, no external DB. Static files: WhiteNoise. Single organization: permissions are
+  fleet-wide Django permissions, not multi-tenant.

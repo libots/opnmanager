@@ -81,7 +81,7 @@ what OPNsense does on the device. Foreign keys (bindings, mappings, group member
 | Category | `name` | `name` (no tag; categories have no description) |
 | VirtualIP | `VirtualIP.pk` | `descr` starts with `[opnmanager-vip:<pk>] ` or `VirtualIPOrigin.remote_uuid` |
 
-Details in [subsystems/planning.md](subsystems/planning.md).
+Details in [planning.md](planning.md).
 
 ## JSON blobs
 
@@ -136,6 +136,8 @@ On `FirmwareJob.Meta`: `install_firmware`. All pages also need `fleet.view_firew
   unique. Use this three-step pattern for any new unique-with-default column.
 - `0018` copies any remaining `Rule.interface` values into `Rule.interfaces`, then drops the column.
 - `0019` adds the `vip.apply` / `vip.delete` job kinds (choices only).
+- `0020` adds `LogicalInterface.sort_key` (natural order, e.g. `VL2` before `VL10`) and fills it with a frozen
+  copy of `sorting.natural_key`.
 - `0021` adds IPAM: firewall site prefixes and DHCP backend, `InterfaceAddressing`, `AddressRange`,
   `DhcpScope`/`DhcpOption`, `StaticReservation`, the `sync_dhcp` permission and the
   `dhcp.reservations.sync` job kind.

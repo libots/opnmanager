@@ -3,9 +3,10 @@ paths:
   - "fleet/models.py"
   - "fleet/migrations/**"
 ---
+
 # Model and migration rules
 
-Full reference: `docs/data-model.md`.
+Read `docs/data-model.md` before changing these files.
 
 - Generate migrations with `DJANGO_DEBUG=1 .venv/bin/python manage.py makemigrations fleet`; CI runs
   `makemigrations --check --dry-run`. Ruff excludes `fleet/migrations`.

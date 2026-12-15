@@ -134,3 +134,16 @@ Endpoints and field names were checked against OPNsense core (`Dnsmasq/Api/Setti
 `KeaDhcpv4.xml`). Dnsmasq hosts: body key `host`, fields `host`, `ip`, `hwaddr`, `descr` (`ip` and
 `hwaddr` are lists; entries with several are shown as `complex` and not managed). Kea reservations:
 body key `reservation`, fields `subnet` (UUID), `ip_address`, `hw_address`, `hostname`, `description`.
+
+## Pitfalls
+
+- `ipam.py` is pure like the planner: no device calls or DB writes, so the views and checks can share it.
+- DHCP scopes are previews only (`render_dnsmasq` / `render_kea`); nothing deploys them. Don't add a write path
+  without the full review → job → preflight → readback pattern.
+- `reservation_plan` is hashed into `approval_sha256` and built from the **stored** observation; keep it
+  deterministic, and keep leases out of `fingerprint(state)` (they change constantly).
+- Interface-address pushes have no rollback, need OPNsense 26.7+, and must never touch the management address.
+- Reservations are removed only when tagged and explicitly selected; untagged entries with the same IP or MAC block
+  the row instead of being adopted.
+- `DnsPreference` token names can contain spaces: split with `preference_tokens`, not `split()`.
+- Overlap checks are warnings only; editors pass the object being edited as `self` so it isn't reported against itself.

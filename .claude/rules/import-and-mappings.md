@@ -4,9 +4,10 @@ paths:
   - "fleet/mappings.py"
   - "fleet/interface_views.py"
 ---
+
 # Import and mapping rules
 
-Full reference: `docs/subsystems/import-and-mappings.md`.
+Read `docs/import-and-mappings.md` before changing these files.
 
 - Import never writes to a device and is all-or-nothing: collect every problem, raise one
   `ValidationError` listing them, save nothing.

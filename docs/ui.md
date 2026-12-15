@@ -38,7 +38,8 @@ help texts from OPNsense's `dialogFilterRule.xml`).
 | `/accounts/…`, `/oidc/…` | auth | `/oidc/` only when OIDC is enabled at startup |
 
 Every view is `@login_required` + `@permission_required(..., raise_exception=True)` (at least
-`fleet.view_firewall`); state-changing views are `@require_POST` or check `request.method`.
+`fleet.view_firewall`), except `settings_page` (a link hub for any signed-in user) and `oidc_options`
+(superuser only); state-changing views are `@require_POST` or check `request.method`.
 `fleet.middleware.InitialPasswordMiddleware` forces a password change first when flagged.
 
 ## Editors are Django admin (`fleet/admin.py`)
@@ -163,3 +164,13 @@ change tables come from `changes` lists in the plan (`reconcile.field_changes`),
 
 Templates: `base.html` + `sidebar.html` + `shell_head.html` form the shell;
 `templates/fleet/*.html` map 1:1 to views; `partials/` holds pull buttons and the rule row.
+
+## Pitfalls
+
+- `X_FRAME_OPTIONS = "DENY"` globally; only `RuleAdmin.framed()` and `OpnDialogAdmin.framed()` with `?_modal=1` allow
+  `SAMEORIGIN`.
+- Dialog refreshes swap `data-refresh` regions by `id`; a region without a stable `id` silently isn't refreshed.
+- Icons used by `rules.js` must be in `views.RULE_ICONS`; `{% icon %}` raises on unknown names.
+- Templates rendering `TokenWidget` forms must output `{{ form.media }}` (that is how `opn-select.js` loads).
+- Grid filtering exists twice (`rule_filters.filter_rows` and `matches()` in `rules.js`); keep them in agreement.
+- Most editing behavior is in `admin.py` + `forms.py`, not `views.py`.

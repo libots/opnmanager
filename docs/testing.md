@@ -1,6 +1,6 @@
 # Testing
 
-Django `TestCase` suite in `fleet/` (~270 tests, ~30 s). No real device is ever contacted: the
+Django `TestCase` suite in `fleet/` (~340 tests, ~40 s). No real device is ever contacted: the
 OPNsense client is replaced with `unittest.mock.Mock`. Passing tests do **not** prove live OPNsense
 compatibility.
 

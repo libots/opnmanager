@@ -1,73 +1,90 @@
 # OPNmanager
 
-Django 5.2 app (Python 3.12, SQLite, no JS build) that holds the intended firewall policy for a
-fleet of OPNsense devices, diffs it against pulled device snapshots, and pushes reviewed changes
-through the OPNsense MVC API. One Django app: `fleet/`. Project config: `config/`.
+Central policy manager for a fleet of OPNsense firewalls: Django 5.2 (one app, `fleet/`), server-rendered templates
+with small vanilla-JS files (no build step), SQLite, and a DB-backed job worker. It holds the intended firewall policy,
+diffs it against pulled device snapshots, and pushes reviewed changes through the OPNsense MVC API. It also plans
+per-site addressing (IPAM, DHCP scopes, reservations). Python 3.12.
+Operator manual (features, setup, required OPNsense API privileges): `README.md`. Developer docs: `docs/`.
 
-## Start every task here — don't explore the whole repo
+## Start every task here (avoid full-repo exploration)
 
-1. Read `docs/README.md` (index) and only the docs page(s) for the area you're changing.
-2. Use the module map below to open the specific files; grep for the function you need.
-3. Path-scoped rules in `.claude/rules/` load automatically when you touch matching files.
-4. Fall back to broad exploration only if the docs don't cover the area — then update the docs.
+1. Open `docs/README.md` and read only the doc(s) for your area. `docs/architecture.md` maps every flow to
+   its entry function.
+2. Jump straight to the named module/function; grep instead of reading large files whole (`test_ipam.py` ~1.2k lines,
+   `models.py` and `ipam.py` ~950 each, `ipam_views.py` and `forms.py` ~900 each, `test_deployment.py` ~770,
+   `admin.py` and `views.py` ~710 each, `opn-select.js` ~630).
+3. Path-specific rules in `.claude/rules/` load automatically when you touch planning, device writes, the OPNsense
+   client, import/mappings, addressing, UI, models, settings/auth or tests.
+4. Verify against the code before relying on a doc for a risky change; fix the doc if it's wrong.
 
-Root `README.md` is the operator manual (features, setup, required OPNsense API privileges), not
-developer docs; consult it for intended user-facing behavior.
+## Layout
 
-## Module map (details: `docs/architecture.md`)
-
-| Area | Files |
-| --- | --- |
-| Models / data | `fleet/models.py`, `fleet/migrations/` → `docs/data-model.md` |
-| Drift planning (pure) | `fleet/reconcile.py`, `rule_identity.py`, `dependencies.py`, `alias_patterns.py`, `snapshot_compare.py` → `docs/subsystems/planning.md` |
-| Device writes | `fleet/deployment.py`, `definition_sync.py`, `alias_sync.py`, `jobs.py`, `locks.py` → `docs/subsystems/device-writes.md` |
-| OPNsense HTTP | `fleet/opnsense.py` (only HTTP client), `opnsense_errors.py` → `docs/subsystems/opnsense-client.md` |
-| Rule import / mappings | `fleet/import_rules.py`, `mappings.py`, `interface_views.py` → `docs/subsystems/import-and-mappings.md` |
-| UI | `config/urls.py`, `fleet/views.py`, `management_views.py`, `admin.py` (editors), `forms.py`, `templates/`, `static/` → `docs/subsystems/ui.md` |
-| Firmware / VIPs / DNS | `fleet/system_management.py`, `management_views.py` → `docs/subsystems/system-management.md` |
-| Addressing (IPAM / DHCP) | `fleet/ipam.py` (pure), `ipam_checks.py`, `dhcp.py`, `interface_push.py`, `ipam_views.py` → `docs/subsystems/ipam.md` |
-| Settings / auth / secrets | `config/settings.py`, `fleet/auth.py`, `credentials.py`, `oidc_storage.py` → `docs/subsystems/auth-and-secrets.md` |
-| Tests | `fleet/test_*.py`, `fleet/tests.py` → `docs/testing.md` |
+```
+config/            settings (env-driven, see docs/auth-and-secrets.md), urls.py (every route), wsgi
+fleet/             the only app
+  models.py        all models                                       → docs/data-model.md
+  reconcile.py     planner: Policy cache, plan_for(), canonical()   → docs/planning.md
+  rule_identity.py dependencies.py alias_patterns.py snapshot_compare.py  (pure planning helpers)
+  deployment.py    rule + combined plans, savepoint/rollback execution → docs/device-writes.md
+  definition_sync.py alias_sync.py   alias/group/category syncs; alias_sync.digest() hashes every plan
+  jobs.py locks.py DeviceJob queue for the run_jobs worker; per-firewall flock
+  opnsense.py      OPNsenseClient: the only HTTP client to devices  → docs/opnsense-client.md
+  import_rules.py mappings.py interface_views.py  rule adoption, logical-interface mappings → docs/import-and-mappings.md
+  system_management.py management_views.py  inventory, firmware, VIPs, DNS → docs/system-management.md
+  ipam.py ipam_checks.py  address templates, DHCP scope rendering (pure), overlap warnings → docs/ipam.md
+  dhcp.py interface_push.py ipam_views.py  reservations/leases (Dnsmasq/Kea), interface-address push, Addressing pages
+  views.py admin.py forms.py rule_filters.py  pages, Django-admin editors (OpnDialogAdmin), rule dialog/grid → docs/ui.md
+  auth.py credentials.py oidc_storage.py accounts.py middleware.py  login, OIDC, secrets → docs/auth-and-secrets.md
+  management/commands/  run_jobs, bootstrap_admin, plan, sync_aliases, seed_demo
+  test_*.py tests.py    Django TestCase suite; testing.py = runner + make_rule() → docs/testing.md
+templates/ static/ shell, fleet pages, admin overrides; app.css, opn-dialog.js, rules.js, opn-select.js, ipam.js, icons/
+scripts/           setup-local.sh, run-local.sh (migrate, worker, Gunicorn)  → docs/deployment.md
+examples/          snapshot.json: the normalized snapshot import format
+```
 
 ## Commands
 
-Set up once: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt ruff==0.17.6`.
-`manage.py` needs `DJANGO_DEBUG=1` (or `OPNMANAGER_LOCAL=1`) or it refuses to start.
-
 ```bash
-DJANGO_DEBUG=1 .venv/bin/python manage.py test fleet.test_deployment   # one module while iterating
-DJANGO_DEBUG=1 .venv/bin/python manage.py test                         # full suite (~30 s)
-.venv/bin/ruff format --check . && .venv/bin/ruff check .               # CI style + lint
-DJANGO_DEBUG=1 .venv/bin/python manage.py makemigrations --check --dry-run
-DJANGO_DEBUG=1 .venv/bin/python manage.py runserver   # dev server; deploys also need:
-DJANGO_DEBUG=1 .venv/bin/python manage.py run_jobs    # job worker (rule deploys, definition syncs, VIP changes)
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt ruff==0.17.6   # first time
+export DJANGO_DEBUG=1                                        # required locally (or OPNMANAGER_LOCAL=1), else no start
+.venv/bin/python manage.py migrate && .venv/bin/python manage.py seed_demo && .venv/bin/python manage.py runserver
+.venv/bin/python manage.py run_jobs                          # job worker: every device write (deploys, syncs, VIPs, DHCP)
+.venv/bin/python manage.py test fleet.test_<area>            # while iterating
+.venv/bin/python manage.py test                              # full suite before pushing (~40 s)
+.venv/bin/ruff format --check . && .venv/bin/ruff check .   # style + lint (pyproject.toml); ruff format . to fix
+.venv/bin/python manage.py makemigrations --check --dry-run
 ```
 
-CI (`.github/workflows/test.yml`) runs format check, lint, tests and the migration check.
-
-## Invariants (break these and things go wrong — see `docs/pitfalls.md`)
-
-- **No device write without**: reviewed `approval_sha256` match → `device_write_lock` → preflight
-  re-read showing no change → write → readback verify → new snapshot + audit events.
-- Planning is pure and deterministic; plan dicts are hashed. Errors empty `operations`; use
-  `warnings` for non-blocking notes.
-- Never delete device objects unless explicitly selected; never auto-retry writes; never disable TLS
-  verification; never put secrets or raw device responses in messages, plans or audit details.
-- Missing interfaces/addresses narrow or skip a rule on that firewall — never widen it.
-- Imports are lossless and all-or-nothing.
-- Device identity is the `[om:<12 hex>]` description suffix (rules: `Rule.id`; aliases/groups: `uid`).
-- Tests never contact a device; mock `OPNsenseClient` with `unittest.mock.Mock`. They run with a
-  temporary `DATA_DIR` (`fleet/testing.py`), and bind test rules with `fleet.testing.make_rule`.
+CI (`.github/workflows/test.yml`, Python 3.12): ruff format check, ruff lint, tests, missing-migration check.
+Dependencies are pinned in `requirements.txt`; vendored assets are listed in `THIRD_PARTY.md`.
 
 ## Conventions
 
-- Ruff: line length 120, double quotes, rules E/F/W/I/B/UP; migrations excluded.
-- Keep the UI faithful to OPNsense (labels, field order, behavior, dialog layout). Edit in a dialog
-  over the page and refresh in place (`admin.OpnDialogAdmin`, `static/opn-dialog.js`); see `docs/subsystems/ui.md`. Vanilla JS, no new dependencies
-  without a strong reason (pinned in `requirements.txt`; vendored assets listed in `THIRD_PARTY.md`).
+- No device write without: reviewed `approval_sha256` match → `device_write_lock` → preflight re-read showing no
+  change → write → readback verify → new `Snapshot` + `AuditEvent`s. Never auto-retry writes, never delete device
+  objects that weren't explicitly selected, never disable TLS verification.
+- Planning is pure and deterministic (plan dicts are hashed). Errors empty `operations`; non-blocking notes go in
+  `warnings`.
+- Missing interfaces, groups or addresses narrow or skip a rule on that firewall, never widen it.
+- Imports are lossless and all-or-nothing: a setting the manager can't represent refuses the rule.
+- Device identity is the `[om:<12 hex>]` description suffix (rules: `Rule.id`; aliases/groups: `uid`).
+- Never put secrets or raw device responses in messages, plans or audit details.
 - Views: `login_required` + `permission_required(..., raise_exception=True)`; POST for changes.
+- Keep the UI faithful to OPNsense (labels, field order, behavior, dialog layout). Edit in a dialog over the page and
+  refresh in place (`admin.OpnDialogAdmin`, `static/opn-dialog.js`; see `docs/ui.md`). Vanilla JS, no new
+  dependencies without a strong reason.
 - User-facing messages are complete, actionable sentences that say what was (not) changed.
-- Commits: short imperative subject describing the user-visible change; tests and the root
-  `README.md` updated in the same commit when behavior changes.
-- When you change behavior described in `docs/` or `.claude/rules/`, update those files in the same
-  commit. Keep this file short; put details in `docs/`.
+- Model changes need a migration (CI checks). Ruff: line length 120, double quotes, rules E/F/W/I/B/UP.
+- Tests never contact a device: mock `OPNsenseClient` with `unittest.mock.Mock`, bind rules with
+  `fleet.testing.make_rule`.
+- Commits: short imperative subject describing the user-visible change; tests in the same commit.
+- When behavior described in `README.md` (operator manual) or `docs/` / `.claude/rules/` (developer) changes, update
+  it in the same commit.
+
+## Things that bite
+
+See `docs/pitfalls.md`. Top ones: any change to a plan dict's contents or order changes `approval_sha256` and
+invalidates pending reviews (keep plans sorted and timestamp-free); public `execute_*` take the write lock and inner
+`_execute_*` don't, so never nest them (flock blocks the same process); deploys only queue a job, so nothing happens
+without `run_jobs`; use one shared `Policy()` per request (a test caps the query count); every snapshot value is a
+string; firewalls have a user-chosen order (`Firewall.position`), so never `order_by("name")` them.

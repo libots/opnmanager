@@ -6,9 +6,10 @@ paths:
   - "fleet/management_views.py"
   - "fleet/credentials.py"
 ---
+
 # OPNsense API rules
 
-Full reference: `docs/subsystems/opnsense-client.md`, `docs/subsystems/system-management.md`.
+Read `docs/opnsense-client.md` (and `docs/system-management.md` for inventory, firmware and VIP calls) before changing these files.
 
 - All device HTTP goes through `OPNsenseClient._request`. Keep TLS verification on, redirects off,
   timeouts set. Never add a "skip verify" option.
