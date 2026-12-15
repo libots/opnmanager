@@ -104,6 +104,8 @@ removals, `reconfigure_definitions(kinds)`, then verifies readback. Not transact
 - `run_job(job, client_factory=OPNsenseClient)`: `DeviceError` → `failed` with its message; any other
   exception → `failed` with a generic message (logged). Never re-raises.
 - `recover_interrupted()`: worker start marks `running` jobs `interrupted`.
+- `run_next(client_factory)`: claims and runs one job while holding the shared side of the maintenance lock
+  (`locks.worker_slot`); returns None while a restore holds it. The `run_jobs` loop and `run_pending` use it.
 - `run_pending(client_factory)`: drains the queue in-process — used by tests.
 - The job page (`templates/fleet/job.html`) meta-refreshes; `views.job_detail` flags a queued job
   older than 15 s as "stalled" (worker probably not running).

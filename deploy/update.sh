@@ -26,7 +26,8 @@ REPO_URL="${OPNMANAGER_UPDATE_REPO:-https://github.com/libots/opnmanager.git}"
 BRANCH="${OPNMANAGER_UPDATE_BRANCH:-main}"
 KEEP_RELEASES="${OPNMANAGER_UPDATE_KEEP_RELEASES:-3}"
 KEEP_BACKUPS="${OPNMANAGER_UPDATE_KEEP_BACKUPS:-10}"
-DATABASE="${OPNMANAGER_DATA_DIR:-$ROOT/data}/db.sqlite3"
+DATA_DIR="${OPNMANAGER_DATA_DIR:-$ROOT/data}"
+DATABASE="$DATA_DIR/db.sqlite3"
 # How services are stopped and restarted: deploy/sudoers allows exactly these three commands.
 WORKER_STOP="${OPNMANAGER_WORKER_STOP_CMD:-sudo -n /usr/bin/systemctl stop opnmanager-worker.service}"
 WORKER_START="${OPNMANAGER_WORKER_START_CMD:-sudo -n /usr/bin/systemctl start opnmanager-worker.service}"
@@ -140,11 +141,17 @@ stop_worker() {
   log "Stopping the job worker (it finishes its current device job first)"
   touch "$UPDATES/.worker-stopped"
   $WORKER_STOP 9>&-
+  # Then the exclusive side of the maintenance lock (fleet/locks.py), held until this run ends: a restore from
+  # Settings › Backup & Restore can't replace the database while this backs it up, migrates or restores it, and
+  # waits here if one is in progress.
+  log "Waiting for any restore in progress"
+  exec 8>>"$DATA_DIR/.maintenance.lock"
+  flock -w 600 8 || { echo "A restore is still running after 10 minutes; nothing was changed." >&2; return 1; }
 }
 
 restart_and_check() {
   log "Restarting the web server and job worker"
-  $RESTART 9>&-  # the lock stays with this script, not with whatever the restart starts
+  $RESTART 9>&- 8>&-  # the lock stays with this script, not with whatever the restart starts
   rm -f "$UPDATES/.worker-stopped"
   for _ in $(seq 1 30); do
     sleep 2
@@ -233,7 +240,7 @@ apply() {
   if ! restart_and_check; then
     if [ -n "$old" ]; then
       log "The new version didn't start: going back to $(basename "$old")"
-      $WORKER_STOP 9>&- || true
+      $WORKER_STOP 9>&- 8>&- || true
       if [ "$migrated" = true ] && [ -n "$backup" ]; then restore_db "$backup" || log "RESTORE FAILED: restore $backup by hand"; fi
       relink current "$old"
       # Previous stays what it was before this attempt; the failed release goes.
@@ -312,7 +319,7 @@ run() {  # one action at a time, logged for the Updates page
   if [ -f "$UPDATES/.worker-stopped" ]; then
     # Stopped by this run and not restarted (an error before the switch): device jobs must keep running.
     log "Starting the job worker again" | tee -a "$LOG"
-    $WORKER_START 9>&- 2>&1 | tee -a "$LOG" || true
+    $WORKER_START 9>&- 8>&- 2>&1 | tee -a "$LOG" || true
     rm -f "$UPDATES/.worker-stopped"
   fi
   if [ "$rc" != 0 ] && python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("state") in ("running","checking") else 1)' "$STATUS" 2>/dev/null; then

@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block content %}<div class="page-title"><h1>Settings: Backup &amp; Restore</h1><p>Download this manager's whole database, or replace it with a backup, for example to move a test installation into production.</p></div>
+<div class="two-col">
+<section class="panel explainer"><h2>Backup</h2>
+<p>The backup holds firewalls, policy, interface mappings, addressing, snapshots, jobs, the audit log and user accounts (with password hashes). Sessions are left out. Keep it private.</p>
+<p>Firewall API credentials are only included when you set a passphrase. OIDC settings, the signing key and the credential encryption key stay on this server.</p>
+<form method="post">{% csrf_token %}{{ backup_form.as_p }}<button class="button primary" name="download" value="1">Download backup</button></form></section>
+<section class="panel explainer"><h2>Restore</h2>
+<div class="notice warning">Restoring replaces everything in this manager and signs everyone out; sign in again with an account from the backup. If a device job is running, the restore is refused. Queued jobs in the current database are discarded, and jobs that were queued or running in the backup are marked interrupted, never resumed.</div>
+<p>A backup from an older OPNmanager version is upgraded during the restore; a backup from a newer version is refused. The current database is saved first to <code>{{ safety_folder }}</code>.</p>
+{% if restore_form.non_field_errors %}{% for error in restore_form.non_field_errors %}<div class="notice error">{{ error }}</div>{% endfor %}{% endif %}
+<form method="post" enctype="multipart/form-data">{% csrf_token %}{% for field in restore_form %}<p>{{ field.label_tag }} {{ field }}{% if field.help_text %}<span class="helptext">{{ field.help_text }}</span>{% endif %}{% for error in field.errors %}<span class="errorlist">{{ error }}</span>{% endfor %}</p>{% endfor %}<button class="button danger" name="restore" value="1">Restore backup</button></form></section>
+</div>{% endblock %}

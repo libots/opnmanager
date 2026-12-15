@@ -88,7 +88,9 @@ An update (`update.sh apply`):
    running has changed yet; a failure here just leaves an unused folder behind.
 3. Stops the job worker. It finishes the device job it is running first, so a deploy is never cut off; queued jobs
    stay queued and run on the new version. (A queued job whose plan the new version computes differently fails its
-   approval check and asks for a new review, as for any stale plan.)
+   approval check and asks for a new review, as for any stale plan.) It then takes the exclusive side of the
+   maintenance lock (`DATA_DIR/.maintenance.lock`, `fleet/locks.py`) for the rest of the run, waiting up to 10 minutes
+   for a restore from Settings › Backup & Restore to finish; a restore started during the update is refused.
 4. Backs up `data/db.sqlite3` with SQLite's online backup API into `backups/`.
 5. Migrates if anything is pending (`migrate --check`). A failed migration restores the backup, removes the new
    release and starts the worker again; nothing switched.
@@ -98,7 +100,7 @@ An update (`update.sh apply`):
 7. Removes releases beyond the newest `OPNMANAGER_UPDATE_KEEP_RELEASES` (default 3; never current or previous) and
    old backups.
 
-**Rollback** stops the worker, restores the backup taken just before the last update if that update migrated, switches
+**Rollback** stops the worker, takes the maintenance lock, restores the backup taken just before the last update if that update migrated, switches
 to `previous` and restarts. Changes made since that update are lost (the page says so). It goes back one step only.
 
 Every request carries a full commit id, so the page installs exactly what it showed. Only one update runs at a time
@@ -148,6 +150,13 @@ the database **and** the credential key together: the key decrypts stored API cr
 On the LXC a Proxmox backup of the container covers everything, including `env`; the updater's own backups in
 `backups/` are for rolling back an update and live on the same disk. Changing `OPNMANAGER_DATA_DIR` selects a
 different database; it moves nothing.
+
+Backup and restore of the database from the app or `manage.py backup` / `restore`: `fleet/backup.py` (module
+docstring has the format and the restore sequence). A restore writes the previous database to `DATA_DIR/backups/`
+and takes `DATA_DIR/.maintenance.lock` exclusively; `run_jobs` holds it shared while it claims and runs a job
+(`locks.worker_slot`), so a restore never overlaps a device write. Restoring an older backup runs `manage.py
+migrate` in a subprocess with `OPNMANAGER_DATA_DIR` pointed at a temporary copy, because the data migrations don't
+pass a database alias.
 
 SQLite fits the single-host design: the write lock is an `flock` on a local file, so several hosts or replicas would
 need a shared database *and* a different lock ([decisions.md](decisions.md) #11, #12).

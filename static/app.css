@@ -162,6 +162,8 @@ tbody tr:hover > td { background: #F5F5F5; }
 .button:hover, .button:focus { background: #E5E5E5; border-color: #C6C6C6; color: #444; text-decoration: none; }
 .button.primary, .primary { background: var(--opn-primary); border-color: var(--opn-primary); color: #fff; }
 .button.primary:hover, .button.primary:focus { background: var(--opn-primary-dark); border-color: var(--opn-primary-dark); color: #fff; }
+.button.danger { background: #D9534F; border-color: #D43F3A; color: #fff; }
+.button.danger:hover, .button.danger:focus { background: #C9302C; border-color: #AC2925; color: #fff; }
 .button[disabled], button[disabled] { opacity: .6; cursor: not-allowed; }
 .action-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 

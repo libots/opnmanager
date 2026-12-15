@@ -31,6 +31,48 @@ class SnapshotImportForm(forms.Form):
             raise forms.ValidationError("Invalid snapshot JSON: " + str(exc)) from exc
 
 
+class BackupForm(forms.Form):
+    passphrase = forms.CharField(
+        label="Passphrase",
+        required=False,
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+        help_text="Leave empty to leave firewall API credentials out of the backup. With a passphrase (12 characters "
+        "or more) they are included, encrypted with it; you need it again to restore them.",
+    )
+    confirm_passphrase = forms.CharField(
+        label="Confirm passphrase",
+        required=False,
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+
+    def clean(self):
+        data = super().clean()
+        passphrase = data.get("passphrase", "")
+        if passphrase and len(passphrase) < 12:
+            self.add_error("passphrase", "Use at least 12 characters, or leave it empty to leave credentials out.")
+        elif passphrase != data.get("confirm_passphrase", ""):
+            self.add_error("confirm_passphrase", "The passphrases don't match.")
+        return data
+
+
+class RestoreForm(forms.Form):
+    backup = forms.FileField(label="Backup file", help_text="A .zip made by Download backup on this page.")
+    passphrase = forms.CharField(
+        label="Passphrase",
+        required=False,
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "off"}),
+        help_text="The backup's passphrase, to restore firewall API credentials. Leave empty to restore without them.",
+    )
+    confirm = forms.BooleanField(
+        label="Replace everything in this manager with the backup",
+        help_text="Firewalls, policy, addressing, snapshots, history and user accounts are replaced and everyone is "
+        "signed out. The current database is saved on the server first.",
+    )
+
+
 class TokenWidget(forms.SelectMultiple):
     """Searchable select. `selector` picks the client-side control (static/opn-select.js):
 
