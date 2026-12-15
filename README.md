@@ -227,6 +227,18 @@ git pull --ff-only
 
 Setup applies additive schema/data migrations, refreshes static assets and preserves existing administrators, passwords, mappings and rules. The migration copies existing single-interface bindings into the multiselect field. Pull fresh snapshots for the new interface/group/category inventory; old normalized snapshots still load but cannot safely plan group/category synchronization until that inventory is known. Do not delete the database or key files when upgrading.
 
+## Back up and restore
+
+**Settings → Backup & Restore** (superusers only) downloads the manager's whole database as one `.zip` and restores such a file, for example to move a test installation into production. The same works from a shell with `manage.py backup [file-or-directory]` and `manage.py restore <file>` (add `--passphrase` to either to be asked for one).
+
+**What's in a backup.** Firewalls, rules, aliases, groups, categories, logical interfaces and mappings, addressing (templates, ranges, DHCP scopes, reservations, DNS options), snapshots, jobs, the audit log and user accounts with their password hashes. Sign-in sessions are left out. OIDC settings, the signing key and the credential encryption key stay on the server; configure OIDC on the new server separately. Keep backups private.
+
+**Firewall API credentials** are only included when you set a passphrase (12 characters or more). They are then stored in the backup encrypted with that passphrase, never with the server's own key, so a backup without the passphrase holds no credentials at all. To restore them, enter the same passphrase; the restore re-encrypts them with the target server's own credential key. Without a passphrase the firewalls are restored without saved credentials; enter them again or use the environment variables.
+
+**What a restore does.** It checks the file first on a private copy: that it is an OPNmanager backup, that it was not made by a newer version (update this installation first), and that the passphrase opens its credentials. A backup from an older version is upgraded with the usual migrations. If anything fails, nothing is changed. Then it saves the current database to `backups/pre-restore-<time>.sqlite3` in the data directory and replaces everything with the backup in one step. The restore is refused while a device job or another device change is running, and the job worker takes no new job until it has finished. Jobs queued in the current database are discarded, and jobs that were queued or running in the backup are marked interrupted and never resumed. Everyone is signed out; sign in again with an account from the backup. Afterwards, pull a fresh snapshot of every firewall before deploying, and restart the manager if you can (the `restore` command asks you to).
+
+To undo a restore, restore a backup made before it, or stop the manager and copy the saved `pre-restore-*.sqlite3` over `db.sqlite3`.
+
 ### Troubleshooting firewall pulls
 
 Pull errors identify the failing endpoint and distinguish TLS failures, proxy/connectivity failures, timeouts, API authentication (401), authorization (403), unsupported endpoints (404), redirects and non-JSON responses. Raw exception messages and response bodies are not shown because they can contain credentials or device details.

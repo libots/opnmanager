@@ -246,6 +246,52 @@ def oidc_options(request):
 
 
 @login_required
+@user_passes_test(lambda u: u.is_superuser)
+@sensitive_post_parameters("passphrase", "confirm_passphrase")
+def backup_restore(request):
+    from django.http import HttpResponse
+
+    from .backup import BackupError, create_backup, restore_backup
+    from .forms import BackupForm, RestoreForm
+
+    backup_form, restore_form = BackupForm(prefix="backup"), RestoreForm(prefix="restore")
+    if request.method == "POST" and "download" in request.POST:
+        backup_form = BackupForm(request.POST, prefix="backup")
+        if backup_form.is_valid():
+            passphrase = backup_form.cleaned_data["passphrase"]
+            filename, data, manifest = create_backup(passphrase)
+            detail = "with encrypted firewall credentials" if passphrase else "without firewall credentials"
+            AuditEvent.objects.create(actor=request.user.username, action="backup.downloaded", detail=detail)
+            response = HttpResponse(data, content_type="application/zip")
+            response["Content-Disposition"] = f'attachment; filename="{filename}"'
+            return response
+    elif request.method == "POST" and "restore" in request.POST:
+        restore_form = RestoreForm(request.POST, request.FILES, prefix="restore")
+        if restore_form.is_valid():
+            try:
+                result = restore_backup(
+                    restore_form.cleaned_data["backup"],
+                    restore_form.cleaned_data["passphrase"],
+                    actor=request.user.username,
+                )
+            except BackupError as exc:
+                AuditEvent.objects.create(actor=request.user.username, action="backup.restore.failed", detail=str(exc))
+                restore_form.add_error(None, str(exc))
+            else:
+                from django.contrib.auth import logout
+                from django.contrib.contenttypes.models import ContentType
+
+                ContentType.objects.clear_cache()
+                logout(request)
+                return render(request, "fleet/restore_done.html", {"result": result})
+    return render(
+        request,
+        "fleet/backup_restore.html",
+        {"backup_form": backup_form, "restore_form": restore_form, "safety_folder": settings.DATA_DIR / "backups"},
+    )
+
+
+@login_required
 @permission_required(("fleet.view_dnsprofile", "fleet.view_firewall"), raise_exception=True)
 def dns_general(request):
     from .models import DNSProfile

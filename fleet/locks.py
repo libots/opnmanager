@@ -41,3 +41,42 @@ def device_write_lock(firewall_pk, operation):
         finally:
             lock.truncate(0)
             fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _maintenance_file():
+    return open(settings.DATA_DIR / ".maintenance.lock", "a+", opener=lambda p, flags: os.open(p, flags, 0o600))
+
+
+@contextmanager
+def worker_slot():
+    """Shared side of the maintenance lock, held by the job worker while it claims and runs a job.
+
+    Yields False while a restore holds the exclusive side; the worker then leaves the queue alone.
+    """
+    with _maintenance_file() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+@contextmanager
+def maintenance_lock():
+    """Exclusive side: no job is running and the worker claims none until this is released."""
+    with _maintenance_file() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise DeviceError(
+                "A device job is running or another restore is in progress. Nothing was changed; "
+                "try again after it finishes."
+            ) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)

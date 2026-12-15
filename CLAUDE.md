@@ -35,7 +35,8 @@ fleet/             the only app
   dhcp.py interface_push.py ipam_views.py  reservations/leases (Dnsmasq/Kea), interface-address push, Addressing pages
   views.py admin.py forms.py rule_filters.py  pages, Django-admin editors (OpnDialogAdmin), rule dialog/grid → docs/ui.md
   auth.py credentials.py oidc_storage.py accounts.py middleware.py  login, OIDC, secrets → docs/auth-and-secrets.md
-  management/commands/  run_jobs, bootstrap_admin, plan, sync_aliases, seed_demo
+  backup.py        whole-database backup/restore (zip, passphrase-sealed credentials) → docs/deployment.md
+  management/commands/  run_jobs, bootstrap_admin, plan, sync_aliases, seed_demo, backup, restore
   test_*.py tests.py    Django TestCase suite; testing.py = runner + make_rule() → docs/testing.md
 templates/ static/ shell, fleet pages, admin overrides; app.css, opn-dialog.js, rules.js, opn-select.js, ipam.js, icons/
 scripts/           setup-local.sh, run-local.sh (migrate, worker, Gunicorn)  → docs/deployment.md

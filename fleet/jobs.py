@@ -12,6 +12,7 @@ import logging
 from django.db import transaction
 from django.utils import timezone
 
+from .locks import worker_slot
 from .models import AuditEvent, DeviceJob, Rule, VirtualIP
 from .opnsense import DeviceError, OPNsenseClient
 
@@ -174,9 +175,16 @@ def recover_interrupted():
     )
 
 
+def run_next(client_factory=OPNsenseClient):
+    """Claim and run one queued job; None when the queue is empty or a restore has paused the worker."""
+    with worker_slot() as free:
+        job = claim_next() if free else None
+        return run_job(job, client_factory) if job else None
+
+
 def run_pending(client_factory=OPNsenseClient):
-    """Drain the queue in this process. Used by the worker loop and by tests."""
+    """Drain the queue in this process. Used by tests."""
     ran = []
-    while job := claim_next():
-        ran.append(run_job(job, client_factory))
+    while job := run_next(client_factory):
+        ran.append(job)
     return ran

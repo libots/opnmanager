@@ -44,6 +44,7 @@ is in `pyproject.toml` (line length 120, migrations excluded); run `ruff format 
 | `test_system_management.py` | Inventory, firmware, VIPs, OIDC options |
 | `test_connection_errors.py` | `OPNsenseClient` error translation (patches `requests`) |
 | `test_features.py` | Broad feature tests: default mappings, import, credentials UI, definition sync, rule form; `MigrationUpgradeTests` (TransactionTestCase) |
+| `test_backup.py` | Backup format, credential handling, restore checks and locks, older-backup upgrade (TransactionTestCase) |
 | `test_admin_deletion.py` | Firewall delete cascade permissions |
 
 Put new tests in the module for the area; create a new `test_<area>.py` for a new area.

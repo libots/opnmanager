@@ -48,6 +48,13 @@ Without one of the three, settings raise `ImproperlyConfigured`, so every `manag
 credential key decrypts stored API credentials and the OIDC client secret. Changing `OPNMANAGER_DATA_DIR` selects a
 different database; it moves nothing.
 
+Backup and restore of the database from the app or `manage.py backup` / `restore`: `fleet/backup.py` (module
+docstring has the format and the restore sequence). A restore writes the previous database to `DATA_DIR/backups/`
+and takes `DATA_DIR/.maintenance.lock` exclusively; `run_jobs` holds it shared while it claims and runs a job
+(`locks.worker_slot`), so a restore never overlaps a device write. Restoring an older backup runs `manage.py
+migrate` in a subprocess with `OPNMANAGER_DATA_DIR` pointed at a temporary copy, because the data migrations don't
+pass a database alias.
+
 SQLite fits the single-host design: the write lock is an `flock` on a local file, so several hosts or replicas would
 need a shared database *and* a different lock ([decisions.md](decisions.md) #11, #12).
 
