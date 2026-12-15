@@ -1,8 +1,10 @@
-# Pitfalls and non-obvious details
+# Constraints, non-obvious behavior and pitfalls
 
-Short, verified list. Each item names where it bites.
+Cross-cutting gotchas. Subsystem-specific ones are also listed at the end of each subsystem doc. Each item names
+where it bites.
 
 ## Planning and identity
+
 - **Plan output is hashed.** Adding a field, reordering a list, or putting a set/timestamp into any
   plan dict changes `approval_sha256` and can make it non-deterministic → every deploy fails with
   "plan changed". Sort collections; keep plans pure. (`deployment.py`, `definition_sync.py`)
@@ -27,6 +29,7 @@ Short, verified list. Each item names where it bites.
   OPNsense has a default). Otherwise existing devices show drift or imports reject the field.
 
 ## Device writes
+
 - **Don't nest the write lock.** Public `execute_*` acquire `device_write_lock`; inner `_execute_*`
   don't. `flock` is per open file description, so re-acquiring in the same process fails with
   "already running".
@@ -42,7 +45,8 @@ Short, verified list. Each item names where it bites.
   `DJANGO_DEBUG=1 .venv/bin/python manage.py run_jobs` (or `--once`). Tests use `run_pending`.
 - A new `DeviceJob` kind needs a `HANDLERS` entry and a migration (choices change).
 
-## Django / settings
+## Django, settings and security
+
 - **`manage.py` refuses to start without `DJANGO_DEBUG=1` or `OPNMANAGER_LOCAL=1`** (or a secret).
 - **OIDC settings are read at import time** in `config/settings.py`; changing them needs a restart, and
   `/oidc/` URLs exist only if enabled at startup. Tests exercise `SubjectOIDCBackend` directly under
@@ -56,8 +60,13 @@ Short, verified list. Each item names where it bites.
   (as `locks.lock_path` does), never at import time, or tests will write to the real directory.
 - Custom permission checks are per view decorator; when adding a view, copy the decorator stack of a
   similar view (`login_required` + `permission_required(..., raise_exception=True)` + `require_POST`).
+  The only pages without a `permission_required` are `views.settings_page` (a link hub, any signed-in user)
+  and `management_views.oidc_options` (superuser only via `user_passes_test`).
+- Credentials, the OIDC client secret, raw exception text and device response bodies never go into messages,
+  plans, audit details or logs shown to users (`sensitive_post_parameters` on the credential views).
 
 ## Frontend
+
 - Icons used by `rules.js` must be listed in `views.RULE_ICONS`; `{% icon %}` raises on unknown names.
 - `opn-select.js` is loaded through widget `Media` (`forms.TokenWidget`), so templates rendering
   those forms must output `{{ form.media }}` / admin media.
@@ -66,5 +75,6 @@ Short, verified list. Each item names where it bites.
   `matches()` in `rules.js` — keep them in agreement.
 
 ## Docs
+
 - The root `README.md` is the operator manual and lists required OPNsense API privileges. Update it
   for user-visible behavior or new endpoints (past feature commits did).

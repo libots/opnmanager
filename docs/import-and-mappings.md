@@ -54,3 +54,11 @@ Per rule:
   first push adds a tag.
 
 Import never writes to the device.
+
+## Pitfalls
+
+- Never drop a setting silently: add it to `SUPPORTED` (and the rule model/payload) or let it be refused by name.
+- Import is all-or-nothing; don't commit partial results or catch per-rule errors without re-raising them together.
+- `@IF:ip` maps to `<device id>ip` (e.g. `opt2ip`) and back; keep both directions in sync with `reconcile`.
+- Mapping saves delete changed rows before recreating them; a straight update can trip the unique constraints on swaps.
+- Auto-map never overwrites an existing mapping and skips ambiguous labels.

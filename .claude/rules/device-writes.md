@@ -8,9 +8,10 @@ paths:
   - "fleet/management/commands/run_jobs.py"
   - "fleet/management/commands/sync_aliases.py"
 ---
+
 # Device-write rules
 
-Full reference: `docs/subsystems/device-writes.md`.
+Read `docs/device-writes.md` before changing these files.
 
 Every write keeps this order: digest check → `device_write_lock` → re-plan → preflight
 `client.snapshot()` compare (abort with no writes on change) → re-plan → write/apply → readback

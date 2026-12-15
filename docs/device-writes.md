@@ -102,3 +102,13 @@ removals, `reconfigure_definitions(kinds)`, then verifies readback. Not transact
 Adding a new long-running write: add a `DeviceJob` kind + handler, take the shared lock inside the
 handler's workflow, keep the plan/digest/preflight/readback pattern, add a migration for the new
 `choices` value.
+
+## Pitfalls
+
+- Never call a public `execute_*` while holding the lock (flock is per open file description).
+- `client.snapshot()` order is preflight first, readback last; mocks rely on it (`side_effect = [preflight, readback]`).
+- Validate every selection before the first write; nothing on the device is transactional (alias reconfigure and rule
+  apply reload the whole filter).
+- Handle `SavepointUnsupported` (OPNsense 26.7+) and the `allow_unprotected` gate in any new rule-push path.
+- Never auto-retry a failed write; the error tells the operator to pull a fresh snapshot.
+- A new `DeviceJob` kind needs a `HANDLERS` entry and a migration; without `run_jobs` it just stays queued.

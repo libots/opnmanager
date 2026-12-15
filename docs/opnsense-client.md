@@ -65,3 +65,12 @@ helpers in `system_management.py` call `client.post` directly and quote the same
 Alias reconfigure reloads the whole filter, and rule apply can activate unrelated pending device
 edits; device operations are never transactional. The root README lists required API privileges —
 update it when you add an endpoint.
+
+## Pitfalls
+
+- `post()` defaults to `write=True`; read-only POST endpoints must pass `write=False` or their errors claim device
+  state is uncertain.
+- Quote every path parameter that comes from device data (`quote(..., safe="")`).
+- Never surface `str(exc)` or response bodies: they can contain credentials or device details.
+- Only MVC rules are visible: legacy GUI rules, automatic rules and NAT never appear in snapshots.
+- A new endpoint needs its privilege added to the README's API-privileges list.

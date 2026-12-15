@@ -3,9 +3,10 @@ paths:
   - "fleet/test*.py"
   - "fleet/tests.py"
 ---
+
 # Test rules
 
-Full reference: `docs/testing.md`.
+Read `docs/testing.md` for fixtures and patterns.
 
 - Run a single module while iterating: `DJANGO_DEBUG=1 .venv/bin/python manage.py test fleet.test_<area>`;
   run the full suite plus `ruff format --check .` and `ruff check .` before committing.

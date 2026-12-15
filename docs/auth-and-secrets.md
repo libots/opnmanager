@@ -51,7 +51,7 @@ changes. A corrupt file/key raises `ImproperlyConfigured` at startup.
 
 ## Permissions
 
-Django model permissions plus custom ones (see [data-model.md](../data-model.md#custom-permissions)).
+Django model permissions plus custom ones (see [data-model.md](data-model.md#custom-permissions)).
 Every page needs `fleet.view_firewall`. Key gates: pull/import/inventory → `refresh_firewall`;
 deploy review → `deploy_rules` (definition part only with `sync_definitions`); credentials →
 `manage_credentials` + `change_firewall`; firmware update → `install_firmware`; OIDC options →
@@ -65,3 +65,10 @@ UI-entered key/secret are Fernet-encrypted into `Firewall.encrypted_api_key/_sec
 "clear" falls back to env vars. A missing or wrong key → `DeviceError` asking to restore it.
 Credential values must never appear in snapshots, plans, audit details, admin change messages or
 error text (`sensitive_post_parameters` on the views).
+
+## Pitfalls
+
+- OIDC settings are read at import time; changes need a restart, and a broken `.oidc-settings.json` stops startup.
+- Read `settings.DATA_DIR` at call time, never at import time, or tests write into the real data directory.
+- OIDC users bind to issuer + subject, never email; don't add email-based account matching.
+- Losing `.credentials-key` (or `OPNMANAGER_CREDENTIAL_KEY`) makes stored credentials and the OIDC secret unreadable.

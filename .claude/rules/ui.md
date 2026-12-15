@@ -10,9 +10,10 @@ paths:
   - "static/**"
   - "config/urls.py"
 ---
+
 # UI rules
 
-Full reference: `docs/subsystems/ui.md`.
+Read `docs/ui.md` before changing these files.
 
 - Editors are Django admin (`admin.py` + `forms.py`); `views.py` etc. are read/plan/deploy pages.
 - Every view: `@login_required` + `@permission_required((..."fleet.view_firewall"...), raise_exception=True)`;

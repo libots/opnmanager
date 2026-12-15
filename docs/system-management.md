@@ -50,3 +50,11 @@ a warning banner. Do not add a guessed endpoint or XML rewrite.
 ## Authentication servers
 
 Not managed (no OPNsense API). Earlier models were removed by migration 0013.
+
+## Pitfalls
+
+- DNS search domains and authentication servers have no supported write API: don't add guessed endpoints or XML
+  rewrites.
+- VIPs use their own `[opnmanager-vip:<pk>]` prefix, not the `[om:...]` suffix.
+- A failed protocol-catalog read must never discard interface inventory data.
+- VIP review tokens expire after 600 s and bind the firewall and object; the POST must not contact the device.

@@ -6,9 +6,10 @@ paths:
   - "fleet/alias_patterns.py"
   - "fleet/snapshot_compare.py"
 ---
+
 # Planner rules
 
-Full reference: `docs/subsystems/planning.md`.
+Read `docs/planning.md` before changing these files.
 
 - Planning is pure: never import `OPNsenseClient` or write to the DB here.
 - Plans are hashed into `approval_sha256`. Keep output deterministic (sorted lists, no sets or

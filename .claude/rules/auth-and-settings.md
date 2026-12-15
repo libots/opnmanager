@@ -7,10 +7,12 @@ paths:
   - "fleet/oidc_storage.py"
   - "fleet/context.py"
   - "fleet/management/commands/bootstrap_admin.py"
+  - "scripts/**"
 ---
+
 # Auth and settings rules
 
-Full reference: `docs/subsystems/auth-and-secrets.md`.
+Read `docs/auth-and-secrets.md` (and `docs/deployment.md` for the scripts and run modes) before changing these files.
 
 - Settings come from environment variables only (no dotenv). Production without
   `DJANGO_SECRET_KEY` must keep failing unless `DJANGO_DEBUG=1` or `OPNMANAGER_LOCAL=1`.
@@ -20,3 +22,4 @@ Full reference: `docs/subsystems/auth-and-secrets.md`.
   restart. Secrets are Fernet-encrypted with the credential key and write-only in forms.
 - Files written to `DATA_DIR` are created 0600; keys stay out of the database.
 - `bootstrap_admin` must never reset or promote an existing account.
+- `scripts/*.sh` must stay safe to repeat (upgrades re-run them) and keep `umask 077`.

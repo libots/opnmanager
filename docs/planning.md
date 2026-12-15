@@ -101,3 +101,15 @@ hextet, nibble wildcards, full `a-b` address ranges, and pattern CIDRs (network 
 aliases enumerate addresses; network aliases summarize to CIDRs. Hard cap `MAX_ALIAS_ENTRIES = 4096`
 with early rejection. Names in `known_aliases` are passed through untouched (an alias named `x` is a
 reference, not a wildcard). Port aliases accept `n` or `a:b`. Only compiled output is sent to devices.
+
+## Pitfalls
+
+- The plan dict is hashed into `approval_sha256`: a new key, a reordered list, a set or a timestamp invalidates every
+  pending review or makes digests nondeterministic. Sort collections.
+- Errors empty `operations`; anything that shouldn't block goes in `warnings`.
+- Pass one shared `Policy()`; a query inside the per-rule loop breaks `PlannerQueryTests`.
+- Snapshot values are strings after `validate_snapshot` (`"1"`/`"0"`); compare and emit strings.
+- Device rule categories are UUIDs, manager categories are names (`@category:Name` until the device has it).
+- Changing `short_marker` or tag placement changes the identity of every deployed object; keep legacy forms matching.
+- A new pushed rule field needs `RULE_DEFAULTS`, the `plan_for` payload and (as applicable) import `SUPPORTED`,
+  `RuleForm`, `views.rules_page`, `snapshot_compare.DEFAULTS`; otherwise devices show drift or imports reject it.
