@@ -22,6 +22,13 @@ ScopedPolicy (abstract): scope ∈ {all, selected} + M2M firewalls + M2M firewal
 Rule M2M: interfaces, interface_groups, origin_interfaces, origin_interface_groups, categories
 RuleOrigin(firewall, rule, remote_uuid)          unique (firewall, remote_uuid) — imported-from link
 VirtualIPOrigin(firewall, virtual_ip, remote_uuid) unique (firewall, remote_uuid)
+Firewall: position (display order, Meta ordering), ipv4_site_prefix, ipv6_site_prefix, dhcp_backend (dnsmasq|kea)
+DnsBase (name, kind servers|domains, default) 1─* DnsBaseValue *─1 Firewall (unique per base+firewall)
+DnsPreference (name, dns_servers / search_domains token lists, is_default), referenced as list:<name> from other lists and DhcpScope.dns_servers
+InterfaceAddressing 1─1 LogicalInterface (templates ipv4_address / ipv6_address)
+AddressRange *─1 LogicalInterface (name, "10.x.10.10-29")
+DhcpScope (ScopedPolicy) *─1 LogicalInterface; DhcpOption *─1 DhcpScope (code, kind, value)
+StaticReservation(firewall, logical_interface PROTECT, ip, mac, hostname, uid, remote_uuid)
 AuditEvent(actor, action, detail)                append-only log, read-only in admin
 LocalAccountState(user 1─1, must_change_password)
 ```
@@ -99,9 +106,9 @@ Snapshots are immutable observations; only the newest one is used for planning.
 ### `DeviceInventory.data`
 
 Merged dict, each key written by a different feature (always `{**data, key: ...}`):
-`interfaces` (overview rows; `system_management.refresh_inventory`), `protocols` (device
-protocol catalog → `choices.protocol_choices()`), `catalog_error`, `firmware`, `vips`
-(passwords stripped), `rule_rollback` (`savepoint` | `config_history`; set by deployment).
+`interfaces` (overview rows incl. `ipv4_mode`/`ipv6_mode`; `system_management.refresh_inventory`), `protocols` (device
+protocol catalog → `choices.protocol_choices()`), `catalog_error`, `firmware` (`system_management.firmware_summary`: version, core/plugin updates, installed plugins), `vips`
+(passwords stripped), `dhcp` (`dhcp.refresh_dhcp`: backend, leases, reservations, Kea subnets, read_at), `rule_rollback` (`savepoint` | `config_history`; set by deployment).
 
 ### `DeviceJob.params`
 
@@ -109,17 +116,19 @@ protocol catalog → `choices.protocol_choices()`), `catalog_error`, `firmware`,
   `approval_sha256`, `selected_rules` (rule UUIDs and retire option ids `disable:<uuid>` /
   `delete:<uuid>`), `remove_definitions` (device UUIDs), `accept_warnings`, `allow_unprotected`.
 - `definitions.sync`: `approval_sha256`, `rule_id` (optional), `remove_definitions`.
+- `dhcp.reservations.sync`: `approval_sha256`, `selected` (reservation uids), `remove` (device UUIDs).
+- `interfaces.addresses`: `digest` (from the signed review), `selected` (`<device>:<family>` row ids).
 - `vip.apply`: `vip_id`, `digest` (from the signed review). `vip.delete`: `uuid` (device VIP), `digest`.
 - Old jobs may use `remove_aliases`; `jobs._removals()` reads both.
 
 ## Custom permissions
 
-On `Firewall.Meta`: `refresh_firewall`, `manage_credentials`, `sync_definitions`, `deploy_rules`.
+On `Firewall.Meta`: `refresh_firewall`, `manage_credentials`, `sync_definitions`, `deploy_rules`, `sync_dhcp`, `push_interface_addresses`.
 On `FirmwareJob.Meta`: `install_firmware`. All pages also need `fleet.view_firewall`.
 
 ## Migrations
 
-`fleet/migrations/0001`–`0019`. Notable data migrations:
+`fleet/migrations/0001`–`0026`. Notable data migrations:
 - `0004` copies `Rule.interface` into `Rule.interfaces`.
 - `0013` removes stored authentication-server models (never deployable).
 - `0015` converts stored ICMPv6 type numbers to OPNsense option names.
@@ -127,6 +136,19 @@ On `FirmwareJob.Meta`: `install_firmware`. All pages also need `fleet.view_firew
   unique. Use this three-step pattern for any new unique-with-default column.
 - `0018` copies any remaining `Rule.interface` values into `Rule.interfaces`, then drops the column.
 - `0019` adds the `vip.apply` / `vip.delete` job kinds (choices only).
+- `0021` adds IPAM: firewall site prefixes and DHCP backend, `InterfaceAddressing`, `AddressRange`,
+  `DhcpScope`/`DhcpOption`, `StaticReservation`, the `sync_dhcp` permission and the
+  `dhcp.reservations.sync` job kind.
+- `0022` adds `Firewall.position` (the user-chosen display order) and numbers existing firewalls
+  alphabetically, so the order doesn't change on upgrade.
+- `0023` adds the `push_interface_addresses` permission and the `interfaces.addresses` job kind.
+- `0024` adds per-site DNS (`Firewall.site_dns_servers`, `site_domain`), `DnsPreference` and
+  `DhcpScope.dns_preference`.
+- `0025` adds `DnsBase`/`DnsBaseValue`, moves 0024's per-site DNS into bases `dns`/`domain`, rewrites
+  preference lists to the base syntax, then drops the two firewall fields
+  (`test_features.DnsBaseMigrationTests`).
+- `0026` writes each scope's `dns_preference` into its `dns_servers` as `list:<name>` and drops the
+  FK (`test_features.DnsServersBoxMigrationTests`).
 
 `fleet/test_features.py::MigrationUpgradeTests` migrates from 0002 (and from 0017) to latest with
 data; keep it passing. CI runs `makemigrations --check --dry-run`.
