@@ -34,10 +34,11 @@ showing nothing changed since the snapshot, (3) the per-firewall write lock, and
 | Layer | Files | Rule of thumb |
 |---|---|---|
 | Settings/URLs | `config/settings.py`, `config/urls.py` | All config from env vars ([auth-and-secrets.md](auth-and-secrets.md)); every route is in `urls.py`. |
-| Views | `views.py`, `management_views.py`, `interface_views.py` | Read, plan, review, enqueue. Never write a device inside a request (except firmware requests, which only queue a firewall task). See [ui.md](ui.md). |
-| Editors | `admin.py`, `forms.py`, `choices.py`, `rule_filters.py`, `templatetags/icons.py` | CRUD lives in a restyled Django admin; `RuleAdmin` hosts the rule dialog and bulk edit. |
+| Views | `views.py`, `management_views.py`, `interface_views.py`, `ipam_views.py` | Read, plan, review, enqueue. Never write a device inside a request (except firmware requests, which only queue a firewall task). See [ui.md](ui.md). |
+| Editors | `admin.py`, `forms.py`, `choices.py`, `rule_filters.py`, `templatetags/icons.py` | CRUD lives in a restyled Django admin, opened as dialogs over the page (`OpnDialogAdmin`); `RuleAdmin` hosts the rule dialog and bulk edit. |
 | Planning (pure) | `reconcile.py`, `rule_identity.py`, `dependencies.py`, `alias_patterns.py`, `snapshot_compare.py`, `sorting.py` | No device calls, no DB writes, deterministic output. See [planning.md](planning.md). |
-| Device writes | `deployment.py`, `definition_sync.py`, `alias_sync.py`, `system_management.py` (VIPs), `jobs.py`, `locks.py` | Digest → lock → preflight → write → readback → snapshot + audit. See [device-writes.md](device-writes.md). |
+| Addressing | `ipam.py` (pure), `ipam_checks.py` | Address templates, DNS options, DHCP scope rendering (preview only), overlap warnings. See [ipam.md](ipam.md). |
+| Device writes | `deployment.py`, `definition_sync.py`, `alias_sync.py`, `system_management.py` (VIPs), `dhcp.py` (reservations), `interface_push.py`, `jobs.py`, `locks.py` | Digest → lock → preflight → write → readback → snapshot + audit. See [device-writes.md](device-writes.md). |
 | Device HTTP | `opnsense.py`, `opnsense_errors.py` | The only code that talks to firewalls. See [opnsense-client.md](opnsense-client.md). |
 | Import/mappings | `import_rules.py`, `mappings.py` | Lossless, all-or-nothing adoption; explicit mappings. See [import-and-mappings.md](import-and-mappings.md). |
 | Auth/secrets | `auth.py`, `accounts.py`, `middleware.py`, `oidc_storage.py`, `credentials.py`, `context.py` | See [auth-and-secrets.md](auth-and-secrets.md). |
@@ -69,13 +70,17 @@ showing nothing changed since the snapshot, (3) the per-firewall write lock, and
 | Map interfaces | `interface_views.save_mappings` | atomic bulk mapping replace |
 | VIP apply/delete | `management_views.review_vip` / `delete_vip` (signed review → job) | `system_management.execute_vip_apply` / `execute_vip_delete` |
 | Firmware | `management_views.firmware_task` | `system_management.firmware_action` |
+| Deploy all firewalls | `views.deploy_all` | one `combined_plan` + job per checked firewall |
+| DHCP reservations | `ipam_views.read_dhcp` / `sync_reservations` (job) | `dhcp.refresh_dhcp`, `dhcp.execute_reservation_sync` |
+| Push interface addresses | `ipam_views.push_addresses` (signed review → job) | `interface_push.review` / `execute` |
 
 ## Runtime characteristics
 
 - **Web**: Gunicorn (`config.wsgi`), 1 worker × 2 threads in `scripts/run-local.sh`. Views plan, render reviews,
   pull snapshots and *enqueue* writes. Pulls, inventory refreshes and firmware requests run synchronously in the
   request.
-- **Worker**: `manage.py run_jobs` runs `DeviceJob`s (rule deploys, definition syncs, VIP apply/delete) one at a time.
+- **Worker**: `manage.py run_jobs` runs `DeviceJob`s (rule deploys, definition syncs, VIP apply/delete, DHCP
+  reservation syncs, interface-address pushes) one at a time.
   Exactly one worker per data directory; on start it marks leftover `running` jobs `interrupted`.
 - **Storage**: SQLite at `DATA_DIR/db.sqlite3` (`OPNMANAGER_DATA_DIR`, default the repo root). Lock files, the signing
   key, the credential key and OIDC settings live there too. Single-host by design. See [deployment.md](deployment.md).

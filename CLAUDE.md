@@ -2,18 +2,19 @@
 
 Central policy manager for a fleet of OPNsense firewalls: Django 5.2 (one app, `fleet/`), server-rendered templates
 with small vanilla-JS files (no build step), SQLite, and a DB-backed job worker. It holds the intended firewall policy,
-diffs it against pulled device snapshots, and pushes reviewed changes through the OPNsense MVC API. Python 3.12.
+diffs it against pulled device snapshots, and pushes reviewed changes through the OPNsense MVC API. It also plans
+per-site addressing (IPAM, DHCP scopes, reservations). Python 3.12.
 Operator manual (features, setup, required OPNsense API privileges): `README.md`. Developer docs: `docs/`.
 
 ## Start every task here (avoid full-repo exploration)
 
 1. Open `docs/README.md` and read only the doc(s) for your area. `docs/architecture.md` maps every flow to
    its entry function.
-2. Jump straight to the named module/function; grep instead of reading large files whole (`forms.py` ~730 lines,
-   `test_deployment.py` ~700, `views.py`, `models.py` and `opn-select.js` ~530 each, `reconcile.py` and
-   `deployment.py` ~490 each).
+2. Jump straight to the named module/function; grep instead of reading large files whole (`test_ipam.py` ~1.2k lines,
+   `models.py` and `ipam.py` ~950 each, `ipam_views.py` and `forms.py` ~900 each, `test_deployment.py` ~770,
+   `admin.py` and `views.py` ~710 each, `opn-select.js` ~630).
 3. Path-specific rules in `.claude/rules/` load automatically when you touch planning, device writes, the OPNsense
-   client, import/mappings, UI, models, settings/auth or tests.
+   client, import/mappings, addressing, UI, models, settings/auth or tests.
 4. Verify against the code before relying on a doc for a risky change; fix the doc if it's wrong.
 
 ## Layout
@@ -30,11 +31,13 @@ fleet/             the only app
   opnsense.py      OPNsenseClient: the only HTTP client to devices  → docs/opnsense-client.md
   import_rules.py mappings.py interface_views.py  rule adoption, logical-interface mappings → docs/import-and-mappings.md
   system_management.py management_views.py  inventory, firmware, VIPs, DNS → docs/system-management.md
-  views.py admin.py forms.py rule_filters.py  pages, Django-admin editors, rule dialog/grid → docs/ui.md
+  ipam.py ipam_checks.py  address templates, DHCP scope rendering (pure), overlap warnings → docs/ipam.md
+  dhcp.py interface_push.py ipam_views.py  reservations/leases (Dnsmasq/Kea), interface-address push, Addressing pages
+  views.py admin.py forms.py rule_filters.py  pages, Django-admin editors (OpnDialogAdmin), rule dialog/grid → docs/ui.md
   auth.py credentials.py oidc_storage.py accounts.py middleware.py  login, OIDC, secrets → docs/auth-and-secrets.md
   management/commands/  run_jobs, bootstrap_admin, plan, sync_aliases, seed_demo
   test_*.py tests.py    Django TestCase suite; testing.py = runner + make_rule() → docs/testing.md
-templates/ static/ shell, fleet pages, admin overrides; app.css, rules.js, opn-select.js, rule-editor.*, icons/
+templates/ static/ shell, fleet pages, admin overrides; app.css, opn-dialog.js, rules.js, opn-select.js, ipam.js, icons/
 scripts/           setup-local.sh, run-local.sh (migrate, worker, Gunicorn)  → docs/deployment.md
 examples/          snapshot.json: the normalized snapshot import format
 ```
@@ -45,9 +48,9 @@ examples/          snapshot.json: the normalized snapshot import format
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt ruff==0.17.6   # first time
 export DJANGO_DEBUG=1                                        # required locally (or OPNMANAGER_LOCAL=1), else no start
 .venv/bin/python manage.py migrate && .venv/bin/python manage.py seed_demo && .venv/bin/python manage.py runserver
-.venv/bin/python manage.py run_jobs                          # job worker: deploys, definition syncs, VIP changes
+.venv/bin/python manage.py run_jobs                          # job worker: every device write (deploys, syncs, VIPs, DHCP)
 .venv/bin/python manage.py test fleet.test_<area>            # while iterating
-.venv/bin/python manage.py test                              # full suite before pushing (~30 s)
+.venv/bin/python manage.py test                              # full suite before pushing (~40 s)
 .venv/bin/ruff format --check . && .venv/bin/ruff check .   # style + lint (pyproject.toml); ruff format . to fix
 .venv/bin/python manage.py makemigrations --check --dry-run
 ```
@@ -67,8 +70,9 @@ Dependencies are pinned in `requirements.txt`; vendored assets are listed in `TH
 - Device identity is the `[om:<12 hex>]` description suffix (rules: `Rule.id`; aliases/groups: `uid`).
 - Never put secrets or raw device responses in messages, plans or audit details.
 - Views: `login_required` + `permission_required(..., raise_exception=True)`; POST for changes.
-- Keep the UI faithful to OPNsense (labels, field order, behavior). Vanilla JS, no new dependencies without a strong
-  reason.
+- Keep the UI faithful to OPNsense (labels, field order, behavior, dialog layout). Edit in a dialog over the page and
+  refresh in place (`admin.OpnDialogAdmin`, `static/opn-dialog.js`; see `docs/ui.md`). Vanilla JS, no new
+  dependencies without a strong reason.
 - User-facing messages are complete, actionable sentences that say what was (not) changed.
 - Model changes need a migration (CI checks). Ruff: line length 120, double quotes, rules E/F/W/I/B/UP.
 - Tests never contact a device: mock `OPNsenseClient` with `unittest.mock.Mock`, bind rules with
@@ -83,4 +87,4 @@ See `docs/pitfalls.md`. Top ones: any change to a plan dict's contents or order 
 invalidates pending reviews (keep plans sorted and timestamp-free); public `execute_*` take the write lock and inner
 `_execute_*` don't, so never nest them (flock blocks the same process); deploys only queue a job, so nothing happens
 without `run_jobs`; use one shared `Policy()` per request (a test caps the query count); every snapshot value is a
-string.
+string; firewalls have a user-chosen order (`Firewall.position`), so never `order_by("name")` them.

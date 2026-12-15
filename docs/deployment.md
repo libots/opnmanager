@@ -9,7 +9,7 @@ scripts do and what to keep in mind when changing them.
 | Process | Started by | Does |
 |---|---|---|
 | Web | `scripts/run-local.sh` → Gunicorn `config.wsgi`, 1 worker × 2 threads, `--timeout 60` | Pages, plans, pulls, inventory refreshes, firmware requests; *enqueues* device writes |
-| Job worker | `scripts/run-local.sh` → `manage.py run_jobs` (background, stopped by the script's `trap`) | Runs `DeviceJob`s one at a time: rule deploys, definition syncs, VIP apply/delete ([device-writes.md](device-writes.md)) |
+| Job worker | `scripts/run-local.sh` → `manage.py run_jobs` (background, stopped by the script's `trap`) | Runs `DeviceJob`s one at a time: rule deploys, definition syncs, VIP apply/delete, DHCP reservation syncs, interface-address pushes ([device-writes.md](device-writes.md)) |
 | Dev server | `DJANGO_DEBUG=1 manage.py runserver` | Development only; start `run_jobs` in a second terminal or deploys stay queued |
 
 Exactly one `run_jobs` per data directory: on start it marks every `running` job `interrupted`
@@ -58,7 +58,7 @@ notes" lists what production still needs.
 
 ## Pitfalls
 
-- Deploys, definition syncs and VIP changes only queue a job; if the worker isn't running, the job page shows the job
+- Every device write (deploys, syncs, VIP, DHCP and interface-address changes) only queues a job; if the worker isn't running, the job page shows the job
   as stalled after 15 s.
 - Gunicorn's 60 s timeout is why writes run in the worker; don't move a device write back into a request.
 - `DJANGO_TRUST_PROXY=1` trusts `X-Forwarded-Proto`; only set it behind a proxy that strips client-supplied headers.
