@@ -3,7 +3,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from fleet.jobs import claim_next, recover_interrupted, run_job
+from fleet.jobs import recover_interrupted, run_next
 
 
 class Command(BaseCommand):
@@ -27,9 +27,8 @@ class Command(BaseCommand):
             self.stderr.write(f"Marked {recovered} job(s) left running by a previous worker as interrupted.")
         self.stdout.write("Job worker started.")
         while not stopping:
-            job = claim_next()
+            job = run_next()
             if job:
-                job = run_job(job)
                 self.stdout.write(f"Job #{job.pk} {job.kind} on {job.firewall}: {job.status}")
                 continue
             if options["once"]:

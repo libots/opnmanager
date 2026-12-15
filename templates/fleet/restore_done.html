@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block content %}<div class="page-title"><h1>Settings: Backup &amp; Restore</h1></div>
+<div class="notice success">The backup from {{ result.created_at|default:"an unknown time" }} was restored{% if result.migrated %} and upgraded to this version{% endif %}. Everyone has been signed out.</div>
+<section class="panel explainer"><h2>What happened</h2><ul>
+<li>{{ result.credentials_note }}</li>
+{% if result.interrupted_jobs %}<li>{{ result.interrupted_jobs }} job{{ result.interrupted_jobs|pluralize }} that {{ result.interrupted_jobs|pluralize:"was,were" }} queued or running in the backup {{ result.interrupted_jobs|pluralize:"was,were" }} marked interrupted and will not run. Pull fresh snapshots before deploying.</li>{% endif %}
+<li>Restored {% for key, value in result.counts.items %}{{ value }} {{ key }}{% if not forloop.last %}, {% endif %}{% endfor %}.</li>
+<li>The previous database was saved on the server as <code>{{ result.safety_copy }}</code>.</li>
+<li>Restart the manager if it was configured with different OIDC settings, and pull a fresh snapshot of every firewall before the next deployment.</li>
+</ul><p><a class="button primary" href="{% url 'login' %}">Sign in</a></p></section>{% endblock %}

@@ -7,11 +7,15 @@ __pycache__/
 staticfiles/
 # SQLite sidecars and optional persistent application volume
 data/
+# Pre-restore safety copies (Settings: Backup & Restore)
+backups/
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
 .credentials-key
 .device-write-*.lock
+.maintenance.lock
+.backup-work-*/
 .rules-deploy-*.lock
 .oidc-settings.json
 .oidc-write-*

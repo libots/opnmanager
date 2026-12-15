@@ -25,6 +25,7 @@ urlpatterns = [
     ),
     path("system/firmware/action/", management.firmware_task, name="firmware_task"),
     path("settings/authentication/", management.oidc_options, name="oidc_options"),
+    path("settings/backup/", management.backup_restore, name="backup_restore"),
     path("ipam/", ipam_views.address_plan, name="ipam_plan"),
     path("ipam/dhcp/", ipam_views.dhcp_scopes, name="ipam_dhcp"),
     path("ipam/dns/", ipam_views.dns_order, name="ipam_dns"),

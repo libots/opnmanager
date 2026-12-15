@@ -72,6 +72,7 @@ showing nothing changed since the snapshot, (3) the per-firewall write lock, and
 | Firmware | `management_views.firmware_task` | `system_management.firmware_action` |
 | Deploy all firewalls | `views.deploy_all` | one `combined_plan` + job per checked firewall |
 | DHCP reservations | `ipam_views.read_dhcp` / `sync_reservations` (job) | `dhcp.refresh_dhcp`, `dhcp.execute_reservation_sync` |
+| Backup / restore | `management_views.backup_restore`, `manage.py backup` / `restore` | `backup.create_backup`, `backup.restore_backup` |
 | Push interface addresses | `ipam_views.push_addresses` (signed review → job) | `interface_push.review` / `execute` |
 
 ## Runtime characteristics

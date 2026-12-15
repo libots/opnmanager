@@ -26,7 +26,8 @@ Files: `config/settings.py`, `fleet/auth.py`, `fleet/accounts.py`, `fleet/middle
 ## Files in `DATA_DIR` (all gitignored)
 
 `db.sqlite3`, `.local-secret` (signing key), `.credentials-key` (Fernet), `.oidc-settings.json`
-(+ transient `.oidc-write-*`), `.device-write-<pk>.lock`. Created owner-only (0600) where the code
+(+ transient `.oidc-write-*`), `.device-write-<pk>.lock`, `.maintenance.lock`, `backups/` (pre-restore copies of the
+database) and transient `.backup-work-*/` directories. Created owner-only (0600) where the code
 creates them. Local runs create these in the repo root by default; test runs use a temporary
 directory instead (`fleet.testing.DataDirTestRunner`, set as `TEST_RUNNER`).
 
@@ -65,6 +66,14 @@ UI-entered key/secret are Fernet-encrypted into `Firewall.encrypted_api_key/_sec
 "clear" falls back to env vars. A missing or wrong key → `DeviceError` asking to restore it.
 Credential values must never appear in snapshots, plans, audit details, admin change messages or
 error text (`sensitive_post_parameters` on the views).
+
+## Backups (`backup.py`)
+
+A backup never contains the credential key or ciphertext made with it: `create_backup` blanks
+`encrypted_api_key/_secret` in its copy and vacuums it. With a passphrase, the decrypted credentials go into
+`credentials.enc`, Fernet-encrypted with an scrypt-derived key; restore re-encrypts them with the target's
+`cipher()`. Sessions are deleted from both the backup and the restored database. Backup and restore are
+superuser-only, since the file holds every account's password hash.
 
 ## Pitfalls
 
