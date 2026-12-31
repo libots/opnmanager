@@ -41,6 +41,9 @@
     <a href="/admin/fleet/interfacegroup/">Groups</a>
     <a href="{% url 'rules' %}" data-match="/admin/fleet/rule/">Rules</a>
   </div></details>
+  <details class="menu-section" data-menu="services" open><summary>{% icon "globe" %}<span class="menu-label">Services</span></summary><div class="menu-items" data-title="Services">
+    <a href="{% url 'caddy' %}" data-match="/admin/fleet/caddydomain/ /admin/fleet/caddysubdomain/ /admin/fleet/caddyhandler/ /admin/fleet/caddyaccesslist/">Caddy</a>
+  </div></details>
   <details class="menu-section" data-menu="settings" open><summary>{% icon "gears" %}<span class="menu-label">Settings</span></summary><div class="menu-items" data-title="Settings">
     {% if user.is_staff and perms.auth.view_user %}<a href="/admin/auth/user/">Manage Users</a>{% endif %}
     {% if user.is_staff and perms.auth.view_group %}<a href="/admin/auth/group/">Manage Groups</a>{% endif %}

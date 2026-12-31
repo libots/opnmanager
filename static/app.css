@@ -610,3 +610,10 @@ select.opn-native { position: absolute !important; width: 1px !important; height
 .update-changes ul { margin: 4px 0 10px; padding-left: 18px; }
 .update-changes li { margin: 2px 0; }
 #update-log { max-height: 420px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+
+/* Services: Caddy */
+.caddy-actions form { display: inline-block; margin-right: 6px; }
+.ipam-table td small, .caddy-domains th small { display: block; font-size: 12px; color: var(--opn-muted); font-weight: 400; overflow-wrap: anywhere; }
+.caddy-domains td.caddy-sub { padding-left: 28px; }
+.caddy-domains td.caddy-nested { padding-left: 52px; }
+.caddy-op { font-size: 14px; margin: 12px 0 6px; overflow-wrap: anywhere; }

@@ -1,4 +1,4 @@
-"""Background execution of device writes (rule deploys, definition syncs, VIP and DHCP reservation changes).
+"""Background execution of device writes (rule deploys, definition syncs, VIP and DHCP reservation changes, Caddy).
 
 Web requests only validate input and enqueue a DeviceJob; the `run_jobs`
 worker process claims jobs one at a time and runs them. A deploy therefore
@@ -121,6 +121,23 @@ def _push_addresses(job, client):
     return f"Changed and verified {count} interface address{'es' if count != 1 else ''}; the interfaces were applied."
 
 
+def _sync_caddy(job, client):
+    from .caddy import execute_caddy_sync
+
+    written, removed = execute_caddy_sync(
+        job.firewall,
+        job.params.get("approval_sha256"),
+        job.params.get("selected", []),
+        job.params.get("remove", []),
+        client,
+        job.actor,
+    )
+    return (
+        f"Wrote and verified {written} Caddy {'entry' if written == 1 else 'entries'} and removed {removed}; "
+        "Caddy's configuration was applied."
+    )
+
+
 HANDLERS = {
     DeviceJob.RULES_DEPLOY: _deploy_rules,
     DeviceJob.DEFINITIONS_SYNC: _sync_definitions,
@@ -128,6 +145,7 @@ HANDLERS = {
     DeviceJob.VIP_DELETE: _delete_vip,
     DeviceJob.DHCP_SYNC: _sync_dhcp,
     DeviceJob.INTERFACE_ADDRESSES: _push_addresses,
+    DeviceJob.CADDY_SYNC: _sync_caddy,
 }
 
 

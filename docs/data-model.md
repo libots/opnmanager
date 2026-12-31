@@ -29,6 +29,8 @@ InterfaceAddressing 1─1 LogicalInterface (templates ipv4_address / ipv6_addres
 AddressRange *─1 LogicalInterface (name, "10.x.10.10-29")
 DhcpScope (ScopedPolicy) *─1 LogicalInterface; DhcpOption *─1 DhcpScope (code, kind, value)
 StaticReservation(firewall, logical_interface PROTECT, ip, mac, hostname, uid, remote_uuid)
+CaddyDomain (ScopedPolicy; uid) 1─* CaddySubdomain, CaddyHandler (uid); CaddyAccessList (uid) referenced by all three (PROTECT)
+CaddyOrigin(firewall, uid, remote_uuid)          unique (firewall, remote_uuid) — imported-from link
 AuditEvent(actor, action, detail)                append-only log, read-only in admin
 LocalAccountState(user 1─1, must_change_password)
 ```
@@ -108,7 +110,7 @@ Snapshots are immutable observations; only the newest one is used for planning.
 Merged dict, each key written by a different feature (always `{**data, key: ...}`):
 `interfaces` (overview rows incl. `ipv4_mode`/`ipv6_mode`; `system_management.refresh_inventory`), `protocols` (device
 protocol catalog → `choices.protocol_choices()`), `catalog_error`, `firmware` (`system_management.firmware_summary`: version, core/plugin updates, installed plugins), `vips`
-(passwords stripped), `dhcp` (`dhcp.refresh_dhcp`: backend, leases, reservations, Kea subnets, read_at), `rule_rollback` (`savepoint` | `config_history`; set by deployment).
+(passwords stripped), `dhcp` (`dhcp.refresh_dhcp`: backend, leases, reservations, Kea subnets, read_at), `caddy` (`caddy.refresh_caddy`: service status and the four managed lists, read_at), `rule_rollback` (`savepoint` | `config_history`; set by deployment).
 
 ### `DeviceJob.params`
 
@@ -118,17 +120,18 @@ protocol catalog → `choices.protocol_choices()`), `catalog_error`, `firmware` 
 - `definitions.sync`: `approval_sha256`, `rule_id` (optional), `remove_definitions`.
 - `dhcp.reservations.sync`: `approval_sha256`, `selected` (reservation uids), `remove` (device UUIDs).
 - `interfaces.addresses`: `digest` (from the signed review), `selected` (`<device>:<family>` row ids).
+- `caddy.sync`: `approval_sha256`, `selected` (domain uids), `remove` (device UUIDs).
 - `vip.apply`: `vip_id`, `digest` (from the signed review). `vip.delete`: `uuid` (device VIP), `digest`.
 - Old jobs may use `remove_aliases`; `jobs._removals()` reads both.
 
 ## Custom permissions
 
-On `Firewall.Meta`: `refresh_firewall`, `manage_credentials`, `sync_definitions`, `deploy_rules`, `sync_dhcp`, `push_interface_addresses`.
+On `Firewall.Meta`: `refresh_firewall`, `manage_credentials`, `sync_definitions`, `deploy_rules`, `sync_dhcp`, `push_interface_addresses`, `sync_caddy`.
 On `FirmwareJob.Meta`: `install_firmware`. All pages also need `fleet.view_firewall`.
 
 ## Migrations
 
-`fleet/migrations/0001`–`0026`. Notable data migrations:
+`fleet/migrations/0001`–`0027`. Notable data migrations:
 - `0004` copies `Rule.interface` into `Rule.interfaces`.
 - `0013` removes stored authentication-server models (never deployable).
 - `0015` converts stored ICMPv6 type numbers to OPNsense option names.
@@ -151,6 +154,7 @@ On `FirmwareJob.Meta`: `install_firmware`. All pages also need `fleet.view_firew
   (`test_features.DnsBaseMigrationTests`).
 - `0026` writes each scope's `dns_preference` into its `dns_servers` as `list:<name>` and drops the
   FK (`test_features.DnsServersBoxMigrationTests`).
+- `0027` adds the Caddy models, the `sync_caddy` permission and the `caddy.sync` job kind.
 
 `fleet/test_features.py::MigrationUpgradeTests` migrates from 0002 (and from 0017) to latest with
 data; keep it passing. CI runs `makemigrations --check --dry-run`.

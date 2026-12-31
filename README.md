@@ -438,7 +438,19 @@ API privileges: reading uses `/api/dnsmasq/settings/search_host` and `/api/dnsma
 
 **These profiles do not deploy DNS search-domain settings.** The inspected upstream core provides no supported API for writing this legacy configuration section. No guessed endpoint, hidden XML rewrite or unverified remote command is used.
 
-**Authentication servers (LDAP/RADIUS) aren't managed.** OPNsense still edits them only on its legacy **System › Access › Servers** page, with no API, so configure them on each firewall. Earlier versions of OPNmanager stored server and administration profiles it could never deploy; upgrading deletes them.
+**Authentication servers (LDAP/RADIUS) aren't managed.** OPNsense still edits them only on its legacy **System › Access › Servers** page, with no API, so configure them on each firewall. (For the two nodes of one high-availability pair, OPNsense's own configuration sync can copy them.) Earlier versions of OPNmanager stored server and administration profiles it could never deploy; upgrading deletes them.
+
+### Services: Caddy
+
+**Services → Caddy** manages the reverse proxy of the os-caddy plugin (version 2.0 or later): domains, subdomains, handlers and access lists. Define a domain once, choose **Deploy to**, and give it handlers that say where requests go. Upstreams and access-list addresses can be templates such as `10.x.10.5` or `10.x.0.0/16`, which take their `x` parts from each firewall's site prefix, so one domain can point to each site's own server. A template that can't be resolved blocks the domain on that firewall; an access list is never applied in part.
+
+**Starting from an existing setup.** **Read Caddy** reads a firewall (nothing is changed). Domains made on the firewall are listed at the bottom of the page. **Import selected** copies them here with their subdomains, handlers and access lists, deployed to that firewall only. A domain that uses a setting OPNmanager doesn't manage is listed with the reason and can't be imported.
+
+**Review & sync** lists each new or changed setting per domain. Applying runs as a background job: it re-reads the firewall and stops without writing if its Caddy settings changed since the read, saves the checked domains, applies Caddy's configuration, reads everything back and records the result in the audit log. Applying also activates Caddy changes that were saved on the firewall but not applied yet. Managed entries carry the usual `[om:…]` tag in their description. Entries that were deleted here, or no longer deploy to that firewall, are listed and deleted only when you check them. Writes are not transactional and have no automatic rollback; if one is rejected, Caddy keeps its running configuration, but entries already saved become active with the next apply.
+
+**Set on each firewall.** General Settings (enabling Caddy, the ACME email, the DNS provider and its API key), custom certificates, basic auth, HTTP headers, client and forward auth, load-balancing and health-check options, and Layer4 routes. When a managed entry also uses such a setting on the firewall, the review says so and a synchronization keeps it. Caddy also needs firewall rules that allow its ports, normally 80 and 443.
+
+Synchronizing needs the `fleet.sync_caddy` permission. The API account needs OPNsense's **Services: Caddy** privilege (`/api/caddy/*`). OPNmanager calls only `/api/caddy/service/status`, `/api/caddy/service/reconfigure` and `/api/caddy/reverse_proxy/search_…`, `add_…`, `set_…` and `del_…` for these four kinds of entries; it doesn't read the DNS provider's API key.
 
 ### OPNmanager OIDC settings from the UI
 

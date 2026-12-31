@@ -2,7 +2,7 @@ from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
-from fleet import interface_views, ipam_views, update_views, views
+from fleet import caddy_views, interface_views, ipam_views, update_views, views
 from fleet import management_views as management
 from fleet.accounts import InitialPasswordChangeView, LocalLoginView
 
@@ -37,6 +37,10 @@ urlpatterns = [
     path("ipam/reservations/<int:pk>/read/", ipam_views.read_dhcp, name="ipam_read_dhcp"),
     path("ipam/reservations/<int:pk>/import/", ipam_views.import_reservations, name="ipam_import"),
     path("ipam/reservations/<int:pk>/sync/", ipam_views.sync_reservations, name="ipam_sync"),
+    path("services/caddy/", caddy_views.reverse_proxy, name="caddy"),
+    path("services/caddy/<int:pk>/read/", caddy_views.read_caddy, name="caddy_read"),
+    path("services/caddy/<int:pk>/import/", caddy_views.import_domains, name="caddy_import"),
+    path("services/caddy/<int:pk>/sync/", caddy_views.sync_caddy, name="caddy_sync"),
     path("", views.dashboard, name="dashboard"),
     path("firewalls/<int:pk>/", views.firewall_detail, name="firewall"),
     path("firewalls/order/", views.reorder_firewalls, name="reorder_firewalls"),
