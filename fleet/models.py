@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxLengthValidator, MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models, transaction
 
+from .caddy_values import check_domain, check_networks, check_upstreams, is_template
 from .ipam import (
     BASE_NAME,
     HOSTNAME,
@@ -131,6 +132,7 @@ class Firewall(models.Model):
             ("deploy_rules", "Can deploy selected firewall rules"),
             ("sync_dhcp", "Can synchronize DHCP reservations"),
             ("push_interface_addresses", "Can push planned interface addresses"),
+            ("sync_caddy", "Can synchronize Caddy reverse proxy settings"),
         ]
 
 
@@ -561,6 +563,7 @@ class DeviceJob(models.Model):
     VIP_DELETE = "vip.delete"
     DHCP_SYNC = "dhcp.reservations.sync"
     INTERFACE_ADDRESSES = "interfaces.addresses"
+    CADDY_SYNC = "caddy.sync"
     KINDS = [
         (RULES_DEPLOY, "Rule deployment"),
         (DEFINITIONS_SYNC, "Definition synchronization"),
@@ -568,6 +571,7 @@ class DeviceJob(models.Model):
         (VIP_DELETE, "Virtual IP deletion"),
         (DHCP_SYNC, "DHCP reservation synchronization"),
         (INTERFACE_ADDRESSES, "Interface address change"),
+        (CADDY_SYNC, "Caddy synchronization"),
     ]
     QUEUED, RUNNING, SUCCEEDED, FAILED, INTERRUPTED = "queued", "running", "succeeded", "failed", "interrupted"
     STATUSES = [
@@ -950,3 +954,288 @@ def reservation_subnet_problem(reservation):
     if address in (planned["subnet"].network_address, planned["subnet"].broadcast_address, planned["router"]):
         return f"{address} is the network, broadcast or firewall address of {planned['subnet']}."
     return ""
+
+
+# --- Caddy reverse proxy (os-caddy) ------------------------------------------------------------
+
+
+def _checked(errors, instance, field, check):
+    """Normalize a field with `check`, collecting its ValueError under the field's name."""
+    try:
+        setattr(instance, field, check(getattr(instance, field)))
+    except ValueError as exc:
+        errors[field] = str(exc)
+
+
+validate_caddy_path = RegexValidator(r"^/[^\s{}\"]*$", "Start with / and leave out spaces, quotes and braces.")
+validate_caddy_text = RegexValidator(r"^[^\"{}\\\r\n]*$", "Leave out quotes, braces, backslashes and line breaks.")
+CADDY_PORT = [MinValueValidator(1), MaxValueValidator(65535)]
+
+
+class CaddyAccessList(models.Model):
+    """Client addresses that may (or may not) reach a domain; written where a targeted domain uses it."""
+
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    name = models.CharField("Access List Name", max_length=100)
+    client_ips = models.CharField(
+        "Client IP Addresses",
+        max_length=2000,
+        help_text="Client addresses or networks. Templates such as 10.x.0.0/16 take their x parts from each "
+        "firewall's site prefix.",
+    )
+    invert = models.BooleanField(
+        "Invert List", default=False, help_text="Block the listed addresses instead of allowing only them."
+    )
+    response_code = models.PositiveSmallIntegerField(
+        "HTTP Response Code",
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(100), MaxValueValidator(599)],
+        help_text="Sent to clients that are not allowed. Empty: the connection is aborted with no response.",
+    )
+    response_message = models.CharField(
+        "HTTP Response Message", max_length=200, blank=True, validators=[validate_caddy_text]
+    )
+    request_matcher = models.CharField(
+        "Request Matcher",
+        max_length=10,
+        choices=[("client_ip", "client_ip"), ("remote_ip", "remote_ip")],
+        default="client_ip",
+        help_text="client_ip honors trusted proxy headers; remote_ip is always the connecting address.",
+    )
+    description = models.CharField(max_length=DESCRIPTION_MAX, blank=True)
+
+    def clean(self):
+        errors = {}
+        _checked(errors, self, "client_ips", check_networks)
+        if errors:
+            raise ValidationError(errors)
+
+    @property
+    def networks(self):
+        return self.client_ips.replace(",", ", ")
+
+    def __str__(self):
+        return self.name
+
+    class Meta:
+        ordering = ["name", "pk"]
+        verbose_name = "Caddy access list"
+
+
+class CaddyDomain(ScopedPolicy):
+    """A domain Caddy serves, with its subdomains and handlers; "Deploy to" picks the firewalls."""
+
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    enabled = models.BooleanField(default=True)
+    disable_tls = models.BooleanField(
+        "Protocol",
+        default=False,
+        choices=[(False, "https://"), (True, "http://")],
+        help_text="http:// turns off certificate management; traffic to and from this domain is unencrypted.",
+    )
+    domain = models.CharField(
+        max_length=255,
+        help_text="For example nas.example.com, or *.example.com for a wildcard domain with subdomains. A wildcard "
+        "needs the DNS-01 Challenge.",
+    )
+    port = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=CADDY_PORT,
+        help_text="Empty: ports 80 and 443, with HTTP redirected to HTTPS. Allow the ports with a firewall rule.",
+    )
+    dns_challenge = models.BooleanField(
+        "DNS-01 Challenge",
+        default=False,
+        help_text="Needs a DNS Provider in Caddy's General Settings on the firewall. Only needed for wildcard domains, "
+        "or when ports 80 and 443 can't be reached from the internet.",
+    )
+    access_list = models.ForeignKey(
+        CaddyAccessList,
+        verbose_name="Access List",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Restricts who can reach this domain. Empty: any client.",
+    )
+    access_log = models.BooleanField(
+        "HTTP Access Log", default=False, help_text="Log every request to this domain and its subdomains."
+    )
+    description = models.CharField(max_length=DESCRIPTION_MAX, blank=True)
+
+    def clean(self):
+        errors = {}
+        _checked(errors, self, "domain", lambda value: check_domain(value, wildcard=True))
+        if self.disable_tls and self.dns_challenge:
+            errors["dns_challenge"] = "The DNS-01 Challenge gets a certificate, so it can't be combined with http://."
+        if self.pk and not str(self.domain).startswith("*.") and self.subdomains.exists():
+            errors.setdefault("domain", "This domain has subdomains, so it must stay a wildcard such as *.example.com.")
+        if errors:
+            raise ValidationError(errors)
+
+    @property
+    def address(self):
+        return f"{'http' if self.disable_tls else 'https'}://{self.domain}" + (f":{self.port}" if self.port else "")
+
+    def __str__(self):
+        return self.domain + (f":{self.port}" if self.port else "")
+
+    class Meta:
+        ordering = ["domain", "port", "pk"]
+        verbose_name = "Caddy domain"
+
+
+class CaddySubdomain(models.Model):
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    parent = models.ForeignKey(
+        CaddyDomain,
+        verbose_name="Domain",
+        on_delete=models.CASCADE,
+        related_name="subdomains",
+        help_text="The wildcard domain this belongs to. Deployed to the same firewalls.",
+    )
+    enabled = models.BooleanField(default=True)
+    domain = models.CharField("Subdomain", max_length=255, help_text="The full name, for example nas.example.com.")
+    access_list = models.ForeignKey(
+        CaddyAccessList,
+        verbose_name="Access List",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Restricts who can reach this subdomain. The domain's own access list doesn't cover it.",
+    )
+    description = models.CharField(max_length=DESCRIPTION_MAX, blank=True)
+
+    def clean(self):
+        errors = {}
+        _checked(errors, self, "domain", check_domain)
+        if self.parent_id and not errors:
+            if not self.parent.domain.startswith("*."):
+                errors["parent"] = "Subdomains need a wildcard domain such as *.example.com."
+            elif not self.domain.endswith(self.parent.domain[1:]):
+                errors["domain"] = f"Enter a name that ends in {self.parent.domain[1:]}."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return self.domain
+
+    class Meta:
+        ordering = ["domain", "pk"]
+        verbose_name = "Caddy subdomain"
+
+
+class CaddyHandler(models.Model):
+    """Where requests for a domain or subdomain (and path) go."""
+
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    enabled = models.BooleanField(default=True)
+    domain = models.ForeignKey(CaddyDomain, on_delete=models.CASCADE, related_name="handlers")
+    subdomain = models.ForeignKey(
+        CaddySubdomain,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="handlers",
+        help_text="Choose its wildcard domain as Domain too. Empty: the handler is for the domain itself.",
+    )
+    handle_type = models.CharField(
+        "Handler",
+        max_length=12,
+        choices=[("handle", "handle"), ("handle_path", "handle_path")],
+        default="handle",
+        help_text="handle keeps the path in requests; handle_path strips it.",
+    )
+    path = models.CharField(
+        max_length=200,
+        blank=True,
+        validators=[validate_caddy_path],
+        help_text="A pattern such as /* or /example/*. Empty: any path (recommended).",
+    )
+    access_list = models.ForeignKey(
+        CaddyAccessList,
+        verbose_name="Access List",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Restricts who can use this handler, in addition to the domain's or subdomain's own list.",
+    )
+    directive = models.CharField(
+        max_length=15,
+        choices=[("reverse_proxy", "reverse_proxy"), ("redir", "redir")],
+        default="reverse_proxy",
+        help_text="reverse_proxy forwards requests to the upstream; redir answers with an HTTP redirect to it.",
+    )
+    upstream_protocol = models.CharField(
+        "Protocol", max_length=1, choices=[("0", "http://"), ("1", "https://"), ("2", "h2c://")], default="0"
+    )
+    upstreams = models.CharField(
+        "Upstream Domain",
+        max_length=1000,
+        help_text="Host names or addresses. Templates such as 10.x.10.5 take their x parts from each firewall's site "
+        "prefix. Several upstreams are load balanced; redir only uses the first.",
+    )
+    upstream_port = models.PositiveIntegerField("Upstream Port", null=True, blank=True, validators=CADDY_PORT)
+    upstream_path = models.CharField(
+        "Upstream Path",
+        max_length=200,
+        blank=True,
+        validators=[validate_caddy_path],
+        help_text="reverse_proxy: a prefix put in front of the request path. redir: the path to redirect to; empty "
+        "keeps the requested one.",
+    )
+    tls_skip_verify = models.BooleanField(
+        "TLS Insecure Skip Verify",
+        default=False,
+        help_text="Only with https://: accept any certificate from the upstream. The connection can then be "
+        "intercepted; prefer a certificate Caddy trusts.",
+    )
+    tls_server_name = models.CharField(
+        "TLS Server Name",
+        max_length=253,
+        blank=True,
+        help_text="Only with https://: the name in the upstream's certificate, when it differs from Upstream Domain.",
+    )
+    description = models.CharField(max_length=DESCRIPTION_MAX, blank=True)
+
+    def clean(self):
+        errors = {}
+        _checked(errors, self, "upstreams", check_upstreams)
+        if self.tls_server_name:
+            _checked(errors, self, "tls_server_name", check_upstreams)
+            if "," in self.tls_server_name or is_template(self.tls_server_name):
+                errors.setdefault("tls_server_name", "Enter one host name or address.")
+        if self.subdomain_id and self.domain_id and self.subdomain.parent_id != self.domain_id:
+            errors["subdomain"] = f"{self.subdomain} belongs to {self.subdomain.parent}; choose that domain."
+        if errors:
+            raise ValidationError(errors)
+
+    @property
+    def target(self):
+        """The upstream as OPNsense shows it, e.g. https://10.x.10.5:8443/app."""
+        hosts = self.upstreams.split(",")
+        scheme = self.get_upstream_protocol_display()
+        port = f":{self.upstream_port}" if self.upstream_port else ""
+        return ", ".join(f"{scheme}{f'[{h}]' if ':' in h else h}{port}{self.upstream_path}" for h in hosts)
+
+    def __str__(self):
+        return f"{self.subdomain or self.domain}{self.path} → {self.target}"
+
+    class Meta:
+        ordering = ["path", "pk"]
+        verbose_name = "Caddy handler"
+
+
+class CaddyOrigin(models.Model):
+    """The device entry an imported Caddy object came from, until the first push tags it."""
+
+    firewall = models.ForeignKey(Firewall, on_delete=models.CASCADE, related_name="caddy_origins")
+    uid = models.UUIDField(db_index=True)
+    remote_uuid = models.CharField(max_length=100)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["firewall", "remote_uuid"], name="one_caddy_origin")]

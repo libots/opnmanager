@@ -15,6 +15,7 @@ Read only the files your task needs.
 | Views, URLs, Django-admin editors and dialogs, the rule dialog and grid, JS/CSS/templates | [ui.md](ui.md) |
 | Interface inventory, firmware, virtual IPs, DNS profiles | [system-management.md](system-management.md) |
 | Address plan templates, DNS options, DHCP scopes, ranges, reservations and leases (Dnsmasq/Kea), interface-address push | [ipam.md](ipam.md) |
+| Caddy reverse proxy (os-caddy): domains, subdomains, handlers, access lists | [caddy.md](caddy.md) |
 | Settings, login/OIDC, permissions, credential encryption, data-dir files | [auth-and-secrets.md](auth-and-secrets.md) |
 | Running and writing tests, the mocked device | [testing.md](testing.md) |
 | LXC install (`deploy/`), systemd units, self-update and rollback, local scripts, run modes, `DATA_DIR`, containers | [deployment.md](deployment.md) |

@@ -33,6 +33,7 @@ help texts from OPNsense's `dialogFilterRule.xml`).
 | `/system/firmware/…` | `management_views.firmware*` | |
 | `/system/settings/general/` | `management_views.dns_general` | |
 | `/ipam/`, `/ipam/dhcp/`, `/ipam/ranges/`, `/ipam/reservations/` | `ipam_views.*` | Addressing matrices and reservations; `…/<pk>/read/` (POST), `…/<pk>/import/` (POST), `…/<pk>/sync/` (review / enqueue); see ipam.md |
+| `/services/caddy/` | `caddy_views.reverse_proxy` | Domains and their state per firewall; `…/<pk>/read/` (POST), `…/<pk>/import/` (POST), `…/<pk>/sync/` (review / enqueue); see caddy.md |
 | `/settings/`, `/settings/authentication/` | `views.settings_page`, `management_views.oidc_options` | |
 | `/admin/` | Django admin | CRUD editors (below) |
 | `/accounts/…`, `/oidc/…` | auth | `/oidc/` only when OIDC is enabled at startup |
@@ -46,7 +47,7 @@ Every view is `@login_required` + `@permission_required(..., raise_exception=Tru
 
 Firewall (with mapping and firewall-group inlines; mapping choices from the device), Rule, Alias,
 Category, InterfaceGroup, FirewallGroup, LogicalInterface, InterfaceMapping, DNSProfile, VirtualIP,
-InterfaceAddressing, AddressRange, DhcpScope (with DhcpOption inline), StaticReservation (the IPAM
+CaddyDomain, CaddySubdomain, CaddyHandler, CaddyAccessList, InterfaceAddressing, AddressRange, DhcpScope (with DhcpOption inline), StaticReservation (the IPAM
 editors return to their Addressing page, or to a safe `?next=`).
 Snapshot and AuditEvent are registered read-only. Scoped models use forms with a single "Deploy to"
 field (`forms.TargetsFormMixin`). `templates/admin/base_site.html` wraps admin in the app shell
@@ -58,7 +59,7 @@ Pages that list things edit them **in a dialog over the page** and refresh in pl
 does; they don't send you off to a separate admin page. Two implementations:
 
 - **Generic (`admin.OpnDialogAdmin`)**: used by Firewall, InterfaceAddressing, AddressRange, DhcpScope,
-  StaticReservation. The page includes `templates/fleet/partials/opn_dialog.html` (a `<dialog>` with
+  StaticReservation and the Caddy editors. The page includes `templates/fleet/partials/opn_dialog.html` (a `<dialog>` with
   an iframe, a status line and `static/opn-dialog.js`) and marks links with `data-dialog`
   (`data-dialog="small"` for short forms; the dialog then takes the form's height). The editor opens
   with `?_modal=1`; `OpnDialogAdmin.framed()` relaxes `X-Frame-Options` to `SAMEORIGIN` for that

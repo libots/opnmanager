@@ -11,7 +11,7 @@ Operator manual (features, setup, required OPNsense API privileges): `README.md`
 1. Open `docs/README.md` and read only the doc(s) for your area. `docs/architecture.md` maps every flow to
    its entry function.
 2. Jump straight to the named module/function; grep instead of reading large files whole (`test_ipam.py` ~1.2k lines,
-   `models.py` and `ipam.py` ~950 each, `ipam_views.py` and `forms.py` ~900 each, `test_deployment.py` ~770,
+   `models.py` ~1.3k, `ipam.py` ~950, `ipam_views.py` and `forms.py` ~900 each, `test_deployment.py` ~770,
    `admin.py` and `views.py` ~710 each, `opn-select.js` ~630).
 3. Path-specific rules in `.claude/rules/` load automatically when you touch planning, device writes, the OPNsense
    client, import/mappings, addressing, UI, models, settings/auth or tests.
@@ -33,6 +33,7 @@ fleet/             the only app
   system_management.py management_views.py  inventory, firmware, VIPs, DNS → docs/system-management.md
   ipam.py ipam_checks.py  address templates, DHCP scope rendering (pure), overlap warnings → docs/ipam.md
   dhcp.py interface_push.py ipam_views.py  reservations/leases (Dnsmasq/Kea), interface-address push, Addressing pages
+  caddy.py caddy_values.py caddy_views.py  Caddy reverse proxy (os-caddy) domains, handlers, access lists → docs/caddy.md
   views.py admin.py forms.py rule_filters.py  pages, Django-admin editors (OpnDialogAdmin), rule dialog/grid → docs/ui.md
   auth.py credentials.py oidc_storage.py accounts.py middleware.py  login, OIDC, secrets → docs/auth-and-secrets.md
   backup.py        whole-database backup/restore (zip, passphrase-sealed credentials) → docs/deployment.md
@@ -51,7 +52,7 @@ examples/          snapshot.json: the normalized snapshot import format
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt ruff==0.17.6   # first time
 export DJANGO_DEBUG=1                                        # required locally (or OPNMANAGER_LOCAL=1), else no start
 .venv/bin/python manage.py migrate && .venv/bin/python manage.py seed_demo && .venv/bin/python manage.py runserver
-.venv/bin/python manage.py run_jobs                          # job worker: every device write (deploys, syncs, VIPs, DHCP)
+.venv/bin/python manage.py run_jobs                          # job worker: every device write (deploys, syncs, VIPs, DHCP, Caddy)
 .venv/bin/python manage.py test fleet.test_<area>            # while iterating
 .venv/bin/python manage.py test                              # full suite before pushing (~40 s)
 .venv/bin/ruff format --check . && .venv/bin/ruff check .   # style + lint (pyproject.toml); ruff format . to fix

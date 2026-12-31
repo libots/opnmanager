@@ -11,11 +11,22 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import capfirst
 from django.views.decorators.http import require_POST
 
-from .forms import DhcpScopeForm, DNSProfileForm, VirtualIPForm
+from .forms import (
+    CaddyAccessListForm,
+    CaddyDomainForm,
+    CaddyHandlerForm,
+    DhcpScopeForm,
+    DNSProfileForm,
+    VirtualIPForm,
+)
 from .models import (
     AddressRange,
     Alias,
     AuditEvent,
+    CaddyAccessList,
+    CaddyDomain,
+    CaddyHandler,
+    CaddySubdomain,
     Category,
     DhcpOption,
     DhcpScope,
@@ -721,3 +732,86 @@ class DnsBaseAdmin(OpnDialogAdmin):
     inlines = [DnsBaseValueInline]
     list_display = ["name", "kind", "default"]
     fieldsets = [(None, {"fields": ["name", "kind", "default", "description"]})]
+
+
+# Services: Caddy. Sections, order and labels follow os-caddy's dialogs.
+
+
+@admin.register(CaddyAccessList)
+class CaddyAccessListAdmin(OpnDialogAdmin):
+    form = CaddyAccessListForm
+    return_view = "caddy"
+    list_display = ["name", "client_ips", "invert", "description"]
+    fieldsets = [
+        (
+            None,
+            {
+                "fields": [
+                    "name",
+                    "client_ips",
+                    "invert",
+                    "response_code",
+                    "response_message",
+                    "request_matcher",
+                    "description",
+                ]
+            },
+        )
+    ]
+
+
+@admin.register(CaddyDomain)
+class CaddyDomainAdmin(OpnDialogAdmin):
+    form = CaddyDomainForm
+    return_view = "caddy"
+    list_display = ["domain", "port", "enabled", "scope", "description"]
+    fieldsets = [
+        (None, {"fields": ["enabled"]}),
+        ("Frontend", {"fields": ["disable_tls", "domain", "port", "dns_challenge", "description"]}),
+        ("Access", {"fields": ["access_list", "access_log"]}),
+        ("Deployment", {"fields": ["targets"]}),
+    ]
+
+
+@admin.register(CaddySubdomain)
+class CaddySubdomainAdmin(OpnDialogAdmin):
+    return_view = "caddy"
+    list_display = ["domain", "parent", "enabled", "description"]
+    fieldsets = [
+        (None, {"fields": ["enabled"]}),
+        ("Frontend", {"fields": ["parent", "domain", "description"]}),
+        ("Access", {"fields": ["access_list"]}),
+    ]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "parent":
+            kwargs["queryset"] = CaddyDomain.objects.filter(domain__startswith="*.")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+@admin.register(CaddyHandler)
+class CaddyHandlerAdmin(OpnDialogAdmin):
+    form = CaddyHandlerForm
+    return_view = "caddy"
+    list_display = ["domain", "subdomain", "path", "directive", "target", "enabled"]
+    fieldsets = [
+        (None, {"fields": ["enabled"]}),
+        ("Frontend", {"fields": ["domain", "subdomain"]}),
+        ("Handler", {"fields": ["handle_type", "path"]}),
+        ("Access", {"fields": ["access_list"]}),
+        ("Directive", {"fields": ["directive"]}),
+        (
+            "Upstream",
+            {
+                "fields": [
+                    "upstream_protocol",
+                    "upstreams",
+                    "upstream_port",
+                    "upstream_path",
+                    "tls_skip_verify",
+                    "tls_server_name",
+                    "description",
+                ]
+            },
+        ),
+    ]

@@ -702,6 +702,8 @@ def job_detail(request, pk):
         back = ("Return to the address plan", reverse("ipam_plan"))
     elif job.kind == DeviceJob.DHCP_SYNC:
         back = ("Return to reservations", reverse("ipam_reservations") + f"?firewall={job.firewall.pk}")
+    elif job.kind == DeviceJob.CADDY_SYNC:
+        back = ("Return to Caddy", reverse("caddy"))
     elif job.kind == DeviceJob.RULES_DEPLOY or job.params.get("rule_id"):
         back = ("Return to rule deployment", reverse("deploy_rules", args=[job.firewall.pk]))
     else:

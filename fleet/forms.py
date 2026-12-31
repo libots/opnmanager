@@ -5,6 +5,9 @@ from django import forms
 from .choices import ICMP6_TYPES, ICMP_TYPES, PORTS, protocol_choices
 from .models import (
     Alias,
+    CaddyAccessList,
+    CaddyDomain,
+    CaddyHandler,
     Category,
     DhcpScope,
     DNSProfile,
@@ -774,6 +777,28 @@ class DhcpScopeForm(TargetsFormMixin, forms.ModelForm):
             else:
                 data["dns_servers"] = ", ".join(preference_tokens(data["dns_servers"]))
         return data
+
+
+class CaddyDomainForm(TargetsFormMixin, forms.ModelForm):
+    targets = targets_field()
+
+    class Meta:
+        model = CaddyDomain
+        exclude = SCOPE_FIELDS
+
+
+class CaddyAccessListForm(forms.ModelForm):
+    class Meta:
+        model = CaddyAccessList
+        fields = "__all__"
+        widgets = {"client_ips": TokenWidget(tags=True)}
+
+
+class CaddyHandlerForm(forms.ModelForm):
+    class Meta:
+        model = CaddyHandler
+        fields = "__all__"
+        widgets = {"upstreams": TokenWidget(tags=True)}
 
 
 class OIDCSettingsForm(forms.Form):

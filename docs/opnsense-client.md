@@ -58,6 +58,9 @@ Elsewhere: `POST interfaces/overview/interfaces_info` (`rowCount: -1`, read-only
 `GET firewall/filter/get_rule` (protocol catalog), `core/firmware/{status,running,check,update,upgradestatus}`,
 `interfaces/vip_settings/{get,add_item,set_item,del_item,reconfigure}`.
 
+`caddy.py` uses `caddy/service/{status,reconfigure}` and `caddy/reverse_proxy/{search,add,set,del}_*` (see caddy.md for
+the endpoints that must not be called because they return secrets).
+
 `OPNsenseClient` methods encode path parameters taken from device data with
 `urllib.parse.quote(..., safe="")`; keep doing that for new endpoints (the VIP and firmware
 helpers in `system_management.py` call `client.post` directly and quote the same way).

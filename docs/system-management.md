@@ -61,7 +61,8 @@ a warning banner. Do not add a guessed endpoint or XML rewrite.
 
 ## Authentication servers
 
-Not managed (no OPNsense API). Earlier models were removed by migration 0013.
+Not managed (no OPNsense API; checked again in December 2026: core has only the legacy `system_authservers.php`).
+Earlier models were removed by migration 0013.
 
 ## Pitfalls
 
