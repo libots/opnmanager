@@ -1,12 +1,16 @@
 """Updates page and health check (fleet/updates.py, fleet/update_views.py). deploy/update.sh itself is checked by
-shellcheck in CI and was tried end to end against a scratch folder (docs/deployment.md, "Trying update.sh")."""
+shellcheck in CI and was tried end to end against a scratch folder (docs/deployment.md, "Trying update.sh"). The
+systemd units and run-local.sh are checked against the pinned Gunicorn's options."""
 
 import json
+import re
+import shlex
 import tempfile
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
+from gunicorn.config import Config
 
 from fleet import updates
 from fleet.models import AuditEvent, DeviceJob, Firewall
@@ -133,3 +137,31 @@ class HealthCheckTests(TestCase):
     def test_plain_http_on_localhost_is_not_redirected(self):
         self.assertEqual(self.client.get("/healthz", HTTP_HOST="localhost").status_code, 200)
         self.assertEqual(self.client.get("/", HTTP_HOST="manager.example.org").status_code, 301)
+
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def gunicorn_commands():
+    """Yield (source, argv after the gunicorn binary) for every place the deployment starts Gunicorn."""
+    for unit in sorted((REPO / "deploy" / "systemd").glob("*.service")):
+        for line in unit.read_text().splitlines():
+            if line.startswith("ExecStart=") and "/gunicorn " in line:
+                argv = shlex.split(line.removeprefix("ExecStart="))
+                yield unit.name, argv[1:]
+    script = (REPO / "scripts" / "run-local.sh").read_text()
+    for match in re.finditer(r"^\.venv/bin/gunicorn (.*?)(?<!\\)$", script, re.M | re.S):
+        yield "run-local.sh", shlex.split(match.group(1).replace("\\\n", " "))
+
+
+class GunicornOptionTests(SimpleTestCase):
+    def test_every_gunicorn_command_parses_with_the_installed_gunicorn(self):
+        commands = list(gunicorn_commands())
+        self.assertEqual({source for source, _ in commands}, {"opnmanager.service", "run-local.sh"})
+        parser = Config().parser()
+        # argparse exits on an unknown option; turn that into a failure that names the command.
+        parser.error = lambda message: self.fail(message)
+        for source, argv in commands:
+            with self.subTest(source=source):
+                args = parser.parse_args(argv)
+                self.assertEqual(args.args, ["config.wsgi:application"])

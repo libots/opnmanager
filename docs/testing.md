@@ -46,6 +46,7 @@ is in `pyproject.toml` (line length 120, migrations excluded); run `ruff format 
 | `test_features.py` | Broad feature tests: default mappings, import, credentials UI, definition sync, rule form; `MigrationUpgradeTests` (TransactionTestCase) |
 | `test_backup.py` | Backup format, credential handling, restore checks and locks, older-backup upgrade (TransactionTestCase) |
 | `test_admin_deletion.py` | Firewall delete cascade permissions |
+| `test_updates.py` | Settings › Updates page, `/healthz`, Gunicorn options in `deploy/systemd/` and `run-local.sh` parse with the pinned Gunicorn |
 
 Put new tests in the module for the area; create a new `test_<area>.py` for a new area.
 

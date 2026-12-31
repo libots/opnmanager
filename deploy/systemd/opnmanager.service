@@ -13,7 +13,7 @@ EnvironmentFile=/srv/opnmanager/env
 WorkingDirectory=/srv/opnmanager/current
 # BIND comes from the environment file (bootstrap.sh writes it). One process: the per-firewall write lock and the
 # SQLite database are local to this machine. Device writes run in opnmanager-worker, not in requests.
-ExecStart=/srv/opnmanager/current/.venv/bin/gunicorn config.wsgi:application --bind ${BIND} --workers 1 --threads 2 --timeout 60 --no-control-socket --access-logfile - --error-logfile -
+ExecStart=/srv/opnmanager/current/.venv/bin/gunicorn config.wsgi:application --bind ${BIND} --workers 1 --threads 2 --timeout 60 --access-logfile - --error-logfile -
 Restart=on-failure
 RestartSec=3
 KillMode=mixed
